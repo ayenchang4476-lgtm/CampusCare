@@ -1,31 +1,37 @@
-# CampusCare — Student Portal (Next.js + TypeScript + Supabase + CSS)
+# CampusCare — Staff Portal (Next.js / TypeScript / Supabase / CSS)
 
-Portal aspirasi dan pengaduan mahasiswa berbasis **Next.js App Router**, **TypeScript**, **Supabase (PostgreSQL & Storage)**, dan **CSS** dengan identitas visual *Lunar Brand Palette* (`#060817`, `#16254F`, `#667D9D`, `#ACBBC6`, `#ECECEC`).
+This repository implements the **Staff module** for **CampusCare**, converted from Laravel/PHP to **Next.js (App Router) + TypeScript + Supabase + CSS**, preserving the **Lunar** color palette (`#060817`, `#16254F`, `#667D9D`, `#ACBBC6`, `#ECECEC`) and clean homepage layout.
 
-## Fitur Utama Modul Mahasiswa (Student User)
-- **Beranda & Flowchart Decision (`Wanna complaint?`)**: Ringkasan statistik pengaduan, akses cepat pengajuan keluhan, laporan terbaru, dan infografis 4 langkah penanganan.
-- **Buat Pengaduan (`Fill the complaint form` & `Upload the proof`)**: Pemilihan kategori, rincian kronologi, dan unggah foto/PDF bukti (*drag & drop* ke Supabase Storage atau preview lokal).
-- **Riwayat & Filter Pengaduan (`Complaint History`)**: Filter status (*Pending*, *In Progress*, *Resolved*) dan pencarian berdasarkan `#ID` atau kata kunci.
-- **Pelacakan Status & Feedback (`See the Complaint Status` & `Give feedback`)**: Timeline progres 3 tahap, simulasi uji alur status (`Pending` → `In Progress` → `Resolved`), lampiran bukti, serta formulir rating bintang 1–5 dan ulasan ketika laporan selesai.
-- **Informasi Akun & Ganti Akun (`Profile & Switch Account`)**: Klik badge profil di navbar untuk melihat detail kemahasiswaan, mengedit profil/kata sandi, atau beralih instan antar akun demo mahasiswa.
+## Features
 
-## Cara Menjalankan
+- **Home Overview** (`/` & `/staff/home`): Workload KPIs (`Assigned`, `In Progress`, `Resolved`), Recent Assigned Complaints list, and Staff Summary sidebar.
+- **Assigned Complaints** (`/staff/complaints`): Status filters, search (`<search>`), and complaint cards scoped to the active Staff member.
+- **Complaint Detail & Resolution** (`/staff/complaints/[id]`): View details, preview evidence in a native `<dialog>` lightbox, record work progress updates, attach resolution proof, and mark complaints as Resolved.
+- **Student Feedback** (`/staff/feedback`): Ratings summary and student comments on resolved complaints.
+- **Staff Profile** (`/staff/profile`): Update staff profile details, avatar, and password.
 
-### 1. Instalasi Dependencies
+## Running Locally
+
+### Quick Start (Built-in Demo Mode)
+Runs out of the box with seeded CampusCare data (no database setup required):
+
 ```bash
 npm install
-```
-
-### 2. Setup Database Supabase
-1. Buat project baru di [Supabase](https://supabase.com/).
-2. Buka **SQL Editor** di dashboard Supabase Anda.
-3. Salin dan jalankan isi file `supabase/schema.sql`.
-4. Salin `.env.example` menjadi `.env.local` dan isi `NEXT_PUBLIC_SUPABASE_URL` serta `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
-
-*(Catatan: Jika `.env.local` belum diisi, CampusCare tetap dapat dijalankan langsung menggunakan **Demo Mode** dengan data awal tersimpan di browser.)*
-
-### 3. Jalankan Server Pengembangan
-```bash
 npm run dev
 ```
-Buka `http://localhost:3000` di browser Anda.
+
+Open `http://localhost:3000` in your browser.
+
+### Connecting to Supabase
+
+1. Create a Supabase project and run [supabase/schema.sql](supabase/schema.sql) in the **Supabase SQL Editor**.
+2. Create your Auth users in **Authentication → Users** (e.g. `nadia.staff@campuscare.edu`, `raka.staff@campuscare.edu`, etc.), then run [supabase/seed.sql](supabase/seed.sql).
+3. Copy `.env.local.example` to `.env.local` and fill in your credentials:
+   ```env
+   NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+   NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
+   NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET=campuscare-uploads
+   ```
+4. Restart `npm run dev` — the portal automatically switches from Demo Mode to live Supabase Auth, PostgreSQL, and Storage.
+
+> The previous PHP/Laravel codebase is archived in `_legacy-laravel/` for reference.
