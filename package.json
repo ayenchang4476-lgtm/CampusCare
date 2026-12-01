@@ -1,0 +1,24 @@
+{
+  "name": "campus-care",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CampusCare - Student Complaint & Campus Aspiration Portal (Next.js + TypeScript + Supabase + CSS)",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.49.1",
+    "next": "^15.1.6",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "@types/react": "^19.0.8",
+    "@types/react-dom": "^19.0.3",
+    "typescript": "^5.7.3"
+  }
+}
