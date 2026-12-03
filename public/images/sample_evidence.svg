@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 400" width="100%" height="100%">
+  <defs>
+    <linearGradient id="skyGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#060817"/>
+      <stop offset="50%" stop-color="#16254F"/>
+      <stop offset="100%" stop-color="#667D9D"/>
+    </linearGradient>
+  </defs>
+  <rect width="600" height="400" fill="url(#skyGrad)" rx="24"/>
+  <circle cx="480" cy="90" r="45" fill="#ECECEC" opacity="0.85"/>
+  <circle cx="465" cy="75" r="40" fill="#16254F"/>
+  <g transform="translate(60, 100)">
+    <rect width="480" height="220" rx="16" fill="#ffffff" fill-opacity="0.08" stroke="#ACBBC6" stroke-opacity="0.3" stroke-width="2"/>
+    <path d="M40 180 L160 80 L250 140 L350 50 L440 180 Z" fill="#667D9D" fill-opacity="0.4"/>
+    <circle cx="160" cy="80" r="6" fill="#ECECEC"/>
+    <circle cx="350" cy="50" r="6" fill="#ECECEC"/>
+    <text x="240" y="110" font-family="'Playfair Display', Georgia, serif" font-size="22" fill="#ECECEC" text-anchor="middle" font-weight="bold">CampusCare Evidence Proof</text>
+    <text x="240" y="140" font-family="'Plus Jakarta Sans', sans-serif" font-size="14" fill="#ACBBC6" text-anchor="middle">Student Complaint Supporting Evidence File</text>
+  </g>
+</svg>
