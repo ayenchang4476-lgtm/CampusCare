@@ -1,31 +1,100 @@
-# CampusCare — Student Portal (Next.js + TypeScript + Supabase + CSS)
 
-Portal aspirasi dan pengaduan mahasiswa berbasis **Next.js App Router**, **TypeScript**, **Supabase (PostgreSQL & Storage)**, dan **CSS** dengan identitas visual *Lunar Brand Palette* (`#060817`, `#16254F`, `#667D9D`, `#ACBBC6`, `#ECECEC`).
+# CampusCare — Student & Staff Portal
 
-## Fitur Utama Modul Mahasiswa (Student User)
-- **Beranda & Flowchart Decision (`Wanna complaint?`)**: Ringkasan statistik pengaduan, akses cepat pengajuan keluhan, laporan terbaru, dan infografis 4 langkah penanganan.
-- **Buat Pengaduan (`Fill the complaint form` & `Upload the proof`)**: Pemilihan kategori, rincian kronologi, dan unggah foto/PDF bukti (*drag & drop* ke Supabase Storage atau preview lokal).
-- **Riwayat & Filter Pengaduan (`Complaint History`)**: Filter status (*Pending*, *In Progress*, *Resolved*) dan pencarian berdasarkan `#ID` atau kata kunci.
-- **Pelacakan Status & Feedback (`See the Complaint Status` & `Give feedback`)**: Timeline progres 3 tahap, simulasi uji alur status (`Pending` → `In Progress` → `Resolved`), lampiran bukti, serta formulir rating bintang 1–5 dan ulasan ketika laporan selesai.
-- **Informasi Akun & Ganti Akun (`Profile & Switch Account`)**: Klik badge profil di navbar untuk melihat detail kemahasiswaan, mengedit profil/kata sandi, atau beralih instan antar akun demo mahasiswa.
+CampusCare is a student complaint and aspiration management platform built with **Next.js App Router, TypeScript, Supabase (PostgreSQL & Storage), and CSS**.
 
-## Cara Menjalankan
+The application combines Student and Staff modules with a consistent **Lunar Brand Palette**:
 
-### 1. Instalasi Dependencies
+`#060817` · `#16254F` · `#667D9D` · `#ACBBC6` · `#ECECEC`
+
+## Features
+
+### 1. Student Portal
+
+- **Home Overview:** Complaint statistics, quick complaint submission, recent reports, and a four-step complaint handling infographic.
+- **Create Complaint:** Select complaint categories, provide incident details, and upload photo/PDF evidence using drag and drop.
+- **Complaint History:** Filter complaints by Pending, In Progress, and Resolved status, with search by complaint ID or keywords.
+- **Complaint Tracking:** View a three-stage progress timeline, status updates, and supporting evidence.
+- **Student Feedback:** Submit star ratings (1–5) and reviews after complaints are resolved.
+- **Student Profile:** View and edit student information, manage passwords, and switch between demo student accounts.
+
+### 2. Staff Portal
+
+- **Home Overview:** Workload KPIs (Assigned, In Progress, Resolved), recent assigned complaints, and staff summary.
+- **Assigned Complaints:** Filter complaints by status, search complaints, and view reports assigned to the active staff member.
+- **Complaint Details & Resolution:** View complaint details, preview evidence, record progress updates, attach resolution proof, and mark complaints as Resolved.
+- **Student Feedback:** View rating summaries and student comments on resolved complaints.
+- **Staff Profile:** Update staff profile details, avatar, and password.
+
+## Tech Stack
+
+- **Frontend:** Next.js (App Router), TypeScript, CSS
+- **Backend & Database:** Supabase, PostgreSQL
+- **File Storage:** Supabase Storage
+- **Package Manager:** npm
+
+## Getting Started
+
+### 1. Install Dependencies
+
 ```bash
 npm install
 ```
 
-### 2. Setup Database Supabase
-1. Buat project baru di [Supabase](https://supabase.com/).
-2. Buka **SQL Editor** di dashboard Supabase Anda.
-3. Salin dan jalankan isi file `supabase/schema.sql`.
-4. Salin `.env.example` menjadi `.env.local` dan isi `NEXT_PUBLIC_SUPABASE_URL` serta `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
+### 2. Configure Supabase (Optional)
 
-*(Catatan: Jika `.env.local` belum diisi, CampusCare tetap dapat dijalankan langsung menggunakan **Demo Mode** dengan data awal tersimpan di browser.)*
+Create a Supabase project and open the SQL Editor in your Supabase dashboard.
 
-### 3. Jalankan Server Pengembangan
+Run the SQL script:
+
+`supabase/schema.sql`
+
+Copy `.env.local.example` to `.env.local` and configure your Supabase credentials:
+
+```env
+NEXT_PUBLIC_SUPABASE_URL=https://your-project-id.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-public-key
+NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET=campuscare-uploads
+```
+
+Make sure to replace the example values with your actual Supabase project credentials.
+
+If Supabase credentials are not configured, the application can run in its built-in Demo Mode with seeded local data.
+
+### 3. Run the Development Server
+
 ```bash
 npm run dev
 ```
-Buka `http://localhost:3000` di browser Anda.
+
+Open the application in your browser:
+
+`http://localhost:3000`
+
+## Project Structure
+
+```text
+CampusCare/
+├── public/
+├── src/
+│   ├── app/
+│   │   ├── admin/
+│   │   ├── login/
+│   │   ├── staff/
+│   │   └── student/
+│   └── store.tsx
+├── supabase/
+│   └── schema.sql
+├── UI_LoginRegister/
+├── .env.example
+├── .env.local.example
+├── .gitignore
+├── package.json
+└── README.md
+```
+
+## Notes
+
+- Keep `.env.local` private. Never upload actual credentials or secret keys to GitHub.
+- `.env.example` and `.env.local.example` contain environment variable templates.
+- The application supports Demo Mode when Supabase is not configured.
