@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { SUPABASE_BUCKET } from "./client";
+import { SUPABASE_BUCKET } from "./config";
 import { normalizeRoleName } from "@/lib/auth/roles";
 import {
   normalizeComplaintStatus,

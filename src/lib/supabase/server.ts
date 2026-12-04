@@ -5,7 +5,7 @@ import {
   isSupabaseConfigured,
   supabaseAnonKey,
   supabaseUrl,
-} from "./client";
+} from "./config";
 
 export async function createSupabaseServerClient(): Promise<SupabaseClient | null> {
   if (!isSupabaseConfigured) return null;

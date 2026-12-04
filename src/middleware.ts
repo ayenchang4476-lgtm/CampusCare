@@ -4,7 +4,7 @@ import {
   isSupabaseConfigured,
   supabaseAnonKey,
   supabaseUrl,
-} from "@/lib/supabase/client";
+} from "@/lib/supabase/config";
 import { getPortalPathForRole, normalizeRoleName } from "@/lib/auth/roles";
 
 const PROTECTED_PREFIXES = ["/student", "/staff", "/admin"] as const;

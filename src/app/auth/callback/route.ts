@@ -52,6 +52,7 @@ export async function GET(request: NextRequest) {
     .maybeSingle();
 
   if (profileError || !profile) {
+    await supabase.auth.signOut();
     return redirectToLogin("profile_missing");
   }
 
@@ -66,6 +67,7 @@ export async function GET(request: NextRequest) {
     : null;
 
   if (!roleName) {
+    await supabase.auth.signOut();
     return redirectToLogin("role_invalid");
   }
 

@@ -12,6 +12,7 @@ import {
   formatTicketId,
 } from "@/lib/formatters";
 import {
+  getSupabaseBrowserClient,
   isSupabaseConfigured,
   supabase,
   SUPABASE_BUCKET,
@@ -222,7 +223,8 @@ export function CampusCareProvider({
 
   const loadDataForUser = useCallback(
     async (user: AuthenticatedProfile | null) => {
-      if (!user || !isSupabaseConfigured || !supabase) {
+      const client = getSupabaseBrowserClient();
+      if (!user || !isSupabaseConfigured || !client) {
         clearPortalData();
         return;
       }
@@ -230,7 +232,7 @@ export function CampusCareProvider({
       setDataLoading(true);
       setDataError(null);
       try {
-        const result = await fetchPortalData(supabase, user);
+        const result = await fetchPortalData(client, user);
         setCategories(result.categories);
         setLocations(result.locations);
         setAllComplaints(result.complaints);
@@ -255,13 +257,13 @@ export function CampusCareProvider({
   }, [currentUser, loadDataForUser]);
 
   useEffect(() => {
-    if (!isSupabaseConfigured || !supabase) {
+    const client = getSupabaseBrowserClient();
+    if (!isSupabaseConfigured || !client) {
       setCurrentUser(null);
       setIsReady(true);
       return;
     }
 
-    const client = supabase;
     let active = true;
 
     const loadInitialSession = async () => {
@@ -379,7 +381,8 @@ export function CampusCareProvider({
 
   const login = useCallback(
     async (email: string, password: string): Promise<LoginResult> => {
-      if (!isSupabaseConfigured || !supabase) {
+      const client = getSupabaseBrowserClient();
+      if (!isSupabaseConfigured || !client) {
         return {
           ok: false,
           error:
@@ -392,7 +395,7 @@ export function CampusCareProvider({
         return { ok: false, error: "Please enter both email and password." };
       }
 
-      const { data, error } = await supabase.auth.signInWithPassword({
+      const { data, error } = await client.auth.signInWithPassword({
         email: trimmedEmail,
         password,
       });
@@ -405,9 +408,9 @@ export function CampusCareProvider({
         return { ok: false, error: "Sign in failed. Please try again." };
       }
 
-      const profileRes = await fetchAuthenticatedProfile(supabase, data.user);
+      const profileRes = await fetchAuthenticatedProfile(client, data.user);
       if (!profileRes.ok) {
-        await supabase.auth.signOut();
+        await client.auth.signOut();
         setCurrentUser(null);
         return { ok: false, error: profileRes.error };
       }
@@ -432,7 +435,8 @@ export function CampusCareProvider({
     ok: boolean;
     error?: string;
   }> => {
-    if (!isSupabaseConfigured || !supabase) {
+    const client = getSupabaseBrowserClient();
+    if (!isSupabaseConfigured || !client) {
       return {
         ok: false,
         error:
@@ -445,7 +449,7 @@ export function CampusCareProvider({
         ? `${window.location.origin}/auth/callback`
         : undefined;
 
-    const { error } = await supabase.auth.signInWithOAuth({
+    const { error } = await client.auth.signInWithOAuth({
       provider: "google",
       options: redirectTo ? { redirectTo } : undefined,
     });
@@ -467,7 +471,8 @@ export function CampusCareProvider({
       userEmail: string;
       userPassword: string;
     }): Promise<RegisterResult> => {
-      if (!isSupabaseConfigured || !supabase) {
+      const client = getSupabaseBrowserClient();
+      if (!isSupabaseConfigured || !client) {
         return {
           ok: false,
           error:
@@ -476,6 +481,7 @@ export function CampusCareProvider({
       }
 
       const fullName = payload.userName.trim();
+      const studentNim = payload.studentNim?.trim() || undefined;
       const email = payload.userEmail.trim().toLowerCase();
       const password = payload.userPassword;
 
@@ -492,12 +498,19 @@ export function CampusCareProvider({
         };
       }
 
-      const { data, error } = await supabase.auth.signUp({
+      const emailRedirectTo =
+        typeof window !== "undefined"
+          ? `${window.location.origin}/auth/callback`
+          : undefined;
+
+      const { data, error } = await client.auth.signUp({
         email,
         password,
         options: {
+          emailRedirectTo,
           data: {
             full_name: fullName,
+            ...(studentNim ? { student_nim: studentNim } : {}),
           },
         },
       });
@@ -528,7 +541,13 @@ export function CampusCareProvider({
       }
 
       if (data.user) {
-        const profileRes = await fetchAuthenticatedProfile(supabase, data.user);
+        if (studentNim) {
+          await updateMyProfileRpc(client, {
+            fullName,
+            studentNim,
+          });
+        }
+        const profileRes = await fetchAuthenticatedProfile(client, data.user);
         if (profileRes.ok) {
           setCurrentUser(profileRes.user);
           setFlash({
@@ -554,8 +573,9 @@ export function CampusCareProvider({
   );
 
   const logout = useCallback(async () => {
-    if (isSupabaseConfigured && supabase) {
-      await supabase.auth.signOut();
+    const client = getSupabaseBrowserClient();
+    if (isSupabaseConfigured && client) {
+      await client.auth.signOut();
     }
     setCurrentUser(null);
     clearPortalData();
@@ -571,12 +591,13 @@ export function CampusCareProvider({
       staffTitle?: string | null;
       department?: string | null;
     }) => {
-      if (!isSupabaseConfigured || !supabase || !currentUser) return false;
+      const client = getSupabaseBrowserClient();
+      if (!isSupabaseConfigured || !client || !currentUser) return false;
 
       const isStudent = currentUser.roleName === "student";
       const isStaff = currentUser.roleName === "staff";
 
-      const res = await updateMyProfileRpc(supabase, {
+      const res = await updateMyProfileRpc(client, {
         fullName: payload.userName,
         studentNim: isStudent ? payload.studentNim : null,
         faculty: isStudent ? payload.faculty : null,
@@ -592,9 +613,9 @@ export function CampusCareProvider({
 
       const {
         data: { user },
-      } = await supabase.auth.getUser();
+      } = await client.auth.getUser();
       if (user) {
-        const refreshed = await fetchAuthenticatedProfile(supabase, user);
+        const refreshed = await fetchAuthenticatedProfile(client, user);
         if (refreshed.ok) setCurrentUser(refreshed.user);
       }
 
@@ -606,8 +627,9 @@ export function CampusCareProvider({
 
   const updatePassword = useCallback(
     async (newPassword: string) => {
-      if (!isSupabaseConfigured || !supabase || !currentUser) return false;
-      const { error } = await supabase.auth.updateUser({
+      const client = getSupabaseBrowserClient();
+      if (!isSupabaseConfigured || !client || !currentUser) return false;
+      const { error } = await client.auth.updateUser({
         password: newPassword,
       });
       if (error) {
@@ -628,11 +650,12 @@ export function CampusCareProvider({
       complaintDescription: string;
       evidenceFile: File | null;
     }) => {
-      if (!isSupabaseConfigured || !supabase || !currentUser) {
+      const client = getSupabaseBrowserClient();
+      if (!isSupabaseConfigured || !client || !currentUser) {
         return { ok: false, error: "You must be signed in to submit." };
       }
 
-      const res = await createStudentComplaint(supabase, {
+      const res = await createStudentComplaint(client, {
         studentId: currentUser.id,
         categoryId: payload.categoryId,
         locationId: payload.locationId,
@@ -668,7 +691,8 @@ export function CampusCareProvider({
       progressNote: string;
       resolutionFile: File | null;
     }) => {
-      if (!isSupabaseConfigured || !supabase || !currentUser) {
+      const client = getSupabaseBrowserClient();
+      if (!isSupabaseConfigured || !client || !currentUser) {
         return { ok: false, error: "Not authenticated." };
       }
       const target = allComplaints.find(
@@ -678,7 +702,7 @@ export function CampusCareProvider({
         return { ok: false, error: "Complaint not found." };
       }
 
-      const res = await updateStaffComplaint(supabase, {
+      const res = await updateStaffComplaint(client, {
         staffId: currentUser.id,
         complaint: target,
         nextStatus: payload.complaintStatus,
@@ -709,7 +733,8 @@ export function CampusCareProvider({
       staffID: string;
       progressNote?: string;
     }) => {
-      if (!isSupabaseConfigured || !supabase || !currentUser) {
+      const client = getSupabaseBrowserClient();
+      if (!isSupabaseConfigured || !client || !currentUser) {
         return { ok: false, error: "Not authenticated." };
       }
       const target = allComplaints.find(
@@ -719,7 +744,7 @@ export function CampusCareProvider({
         return { ok: false, error: "Complaint not found." };
       }
 
-      const res = await updateAdminComplaint(supabase, {
+      const res = await updateAdminComplaint(client, {
         adminId: currentUser.id,
         complaint: target,
         nextStaffId: payload.staffID,
@@ -744,10 +769,11 @@ export function CampusCareProvider({
 
   const adminDeleteComplaint = useCallback(
     async (complaintID: number) => {
-      if (!isSupabaseConfigured || !supabase || !currentUser) {
+      const client = getSupabaseBrowserClient();
+      if (!isSupabaseConfigured || !client || !currentUser) {
         return { ok: false, error: "Not authenticated." };
       }
-      const res = await deleteAdminComplaint(supabase, complaintID);
+      const res = await deleteAdminComplaint(client, complaintID);
       if (!res.ok) {
         setFlash({ type: "danger", text: res.error });
         return res;
@@ -764,10 +790,11 @@ export function CampusCareProvider({
 
   const adminDeleteFeedback = useCallback(
     async (feedbackID: number) => {
-      if (!isSupabaseConfigured || !supabase || !currentUser) {
+      const client = getSupabaseBrowserClient();
+      if (!isSupabaseConfigured || !client || !currentUser) {
         return { ok: false, error: "Not authenticated." };
       }
-      const res = await deleteAdminFeedback(supabase, feedbackID);
+      const res = await deleteAdminFeedback(client, feedbackID);
       if (!res.ok) {
         setFlash({ type: "danger", text: res.error });
         return res;
@@ -786,10 +813,11 @@ export function CampusCareProvider({
       description: string;
       isActive: boolean;
     }) => {
-      if (!isSupabaseConfigured || !supabase || !currentUser) {
+      const client = getSupabaseBrowserClient();
+      if (!isSupabaseConfigured || !client || !currentUser) {
         return { ok: false, error: "Not authenticated." };
       }
-      const res = await saveAdminCategory(supabase, payload);
+      const res = await saveAdminCategory(client, payload);
       if (!res.ok) return res;
       await refreshData();
       setFlash({
@@ -803,10 +831,11 @@ export function CampusCareProvider({
 
   const adminDeleteCategory = useCallback(
     async (categoryId: number) => {
-      if (!isSupabaseConfigured || !supabase || !currentUser) {
+      const client = getSupabaseBrowserClient();
+      if (!isSupabaseConfigured || !client || !currentUser) {
         return { ok: false, error: "Not authenticated." };
       }
-      const res = await deleteAdminCategory(supabase, categoryId);
+      const res = await deleteAdminCategory(client, categoryId);
       if (!res.ok) return res;
       await refreshData();
       setFlash({ type: "info", text: "Category deleted." });
@@ -822,10 +851,11 @@ export function CampusCareProvider({
       locationDescription: string;
       isActive: boolean;
     }) => {
-      if (!isSupabaseConfigured || !supabase || !currentUser) {
+      const client = getSupabaseBrowserClient();
+      if (!isSupabaseConfigured || !client || !currentUser) {
         return { ok: false, error: "Not authenticated." };
       }
-      const res = await saveAdminLocation(supabase, payload);
+      const res = await saveAdminLocation(client, payload);
       if (!res.ok) return res;
       await refreshData();
       setFlash({
@@ -839,10 +869,11 @@ export function CampusCareProvider({
 
   const adminDeleteLocation = useCallback(
     async (locationId: number) => {
-      if (!isSupabaseConfigured || !supabase || !currentUser) {
+      const client = getSupabaseBrowserClient();
+      if (!isSupabaseConfigured || !client || !currentUser) {
         return { ok: false, error: "Not authenticated." };
       }
-      const res = await deleteAdminLocation(supabase, locationId);
+      const res = await deleteAdminLocation(client, locationId);
       if (!res.ok) return res;
       await refreshData();
       setFlash({ type: "info", text: "Location deleted." });
@@ -853,10 +884,11 @@ export function CampusCareProvider({
 
   const submitFeedback = useCallback(
     async (complaintID: number, rating: number, comment: string) => {
-      if (!isSupabaseConfigured || !supabase || !currentUser) {
+      const client = getSupabaseBrowserClient();
+      if (!isSupabaseConfigured || !client || !currentUser) {
         return { ok: false, error: "Not authenticated." };
       }
-      const res = await submitStudentFeedback(supabase, {
+      const res = await submitStudentFeedback(client, {
         complaintId: complaintID,
         rating,
         comment,
@@ -873,8 +905,9 @@ export function CampusCareProvider({
   );
 
   const getSignedEvidenceUrl = useCallback(async (filePath: string) => {
-    if (!isSupabaseConfigured || !supabase) return null;
-    return createSignedEvidenceUrl(supabase, filePath);
+    const client = getSupabaseBrowserClient();
+    if (!isSupabaseConfigured || !client) return null;
+    return createSignedEvidenceUrl(client, filePath);
   }, []);
 
   const getComplaintById = useCallback(

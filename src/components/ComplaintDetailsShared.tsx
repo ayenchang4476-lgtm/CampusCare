@@ -112,7 +112,7 @@ export function EvidenceGallery({
                   <a
                     href={safeUrl}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="btn btn-secondary btn-sm"
                     style={{ padding: "4px 10px", fontSize: "11px" }}
                   >
