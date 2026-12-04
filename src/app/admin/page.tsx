@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   COMPLAINT_STATUS_OPTIONS,
@@ -106,6 +106,7 @@ export default function AdminPortalPage() {
   const [collapsed, setCollapsed] = useState(false);
 
   // Filters
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
@@ -191,6 +192,9 @@ export default function AdminPortalPage() {
       ) {
         e.preventDefault();
         setTab("complaints");
+        requestAnimationFrame(() => {
+          searchInputRef.current?.focus();
+        });
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -292,6 +296,35 @@ export default function AdminPortalPage() {
       }))
       .sort((a, b) => b.count - a.count);
   }, [categories, allComplaints]);
+
+  const activeStaffFilterName = useMemo(() => {
+    if (!staffFilterId) return null;
+    return (
+      staffAccounts.find((s) => s.id === staffFilterId)?.fullName ??
+      "Selected staff"
+    );
+  }, [staffAccounts, staffFilterId]);
+
+  const mostReported = useMemo(() => {
+    if (totalCount === 0 || categoryBreakdown.length === 0) {
+      return { label: "—", note: "No complaints reported yet" };
+    }
+    const topCount = categoryBreakdown[0]?.count ?? 0;
+    if (topCount <= 0) {
+      return { label: "—", note: "No complaints reported yet" };
+    }
+    const topCategories = categoryBreakdown.filter((c) => c.count === topCount);
+    if (topCategories.length > 1) {
+      return {
+        label: "Tied",
+        note: `${topCategories.map((c) => c.category).join(" & ")} (${topCount} each)`,
+      };
+    }
+    return {
+      label: topCategories[0].category,
+      note: `Leading complaint category (${topCount})`,
+    };
+  }, [totalCount, categoryBreakdown]);
 
   const locationBreakdown = useMemo(() => {
     const names = Array.from(
@@ -400,8 +433,9 @@ export default function AdminPortalPage() {
     ];
 
     const escapeCell = (val: unknown) => {
-      const s = String(val ?? "");
-      return `"${s.replace(/"/g, '""')}"`;
+      const raw = String(val ?? "");
+      const safe = /^[=+\-@\t\r\n]/.test(raw) ? `'${raw}` : raw;
+      return `"${safe.replace(/"/g, '""')}"`;
     };
 
     const csv = [
@@ -1084,6 +1118,7 @@ export default function AdminPortalPage() {
                 }}
               >
                 <input
+                  ref={searchInputRef}
                   type="search"
                   className="form-control"
                   style={{ flex: 1, minWidth: "220px" }}
@@ -1148,6 +1183,55 @@ export default function AdminPortalPage() {
                   Reset
                 </button>
               </div>
+
+              {staffFilterId && (
+                <div
+                  style={{
+                    padding: "10px 24px",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "10px",
+                    borderBottom: "1px solid #E3E8EF",
+                    background: "#F4F6F9",
+                    fontSize: "13px",
+                    color: "#16254F",
+                  }}
+                >
+                  <span
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "8px",
+                      padding: "4px 12px",
+                      borderRadius: "99px",
+                      background: "#FFFFFF",
+                      border: "1px solid #CBD5E1",
+                      fontWeight: 600,
+                    }}
+                  >
+                    Filtered by staff: {activeStaffFilterName}
+                    <button
+                      type="button"
+                      aria-label="Clear staff filter"
+                      onClick={() => {
+                        setStaffFilterId(null);
+                        setPageNumber(1);
+                      }}
+                      style={{
+                        border: "none",
+                        background: "transparent",
+                        cursor: "pointer",
+                        color: "#475569",
+                        fontWeight: 700,
+                        padding: "0 2px",
+                        lineHeight: 1,
+                      }}
+                    >
+                      ×
+                    </button>
+                  </span>
+                </div>
+              )}
 
               <div style={{ overflowX: "auto" }}>
                 <table className="admin-table">
@@ -1822,10 +1906,10 @@ export default function AdminPortalPage() {
                     className="admin-metric-value"
                     style={{ fontSize: "22px" }}
                   >
-                    {categoryBreakdown[0]?.category ?? "—"}
+                    {mostReported.label}
                   </span>
                   <span className="admin-metric-note">
-                    Leading complaint category
+                    {mostReported.note}
                   </span>
                 </div>
                 <div className="admin-metric">

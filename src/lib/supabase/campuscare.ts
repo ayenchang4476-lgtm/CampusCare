@@ -134,7 +134,7 @@ export async function fetchPortalData(
   const rawComplaints = cmpRes.data ?? [];
 
   let profiles: ProfileRecord[] = [];
-  let staffAccounts: StaffAccountOption[] = [];
+  const staffAccounts: StaffAccountOption[] = [];
   const profileMap = new Map<string, ProfileRecord>();
 
   // Only Admin has RLS permission to view all profiles.

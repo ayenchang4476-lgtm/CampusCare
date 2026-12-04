@@ -156,6 +156,12 @@ export default function StudentPortalPage() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
+  useEffect(() => {
+    return () => {
+      if (preview) URL.revokeObjectURL(preview);
+    };
+  }, [preview]);
+
   const pickFile = (picked: File | null) => {
     if (!picked) return;
     const validation = validateEvidenceFile(picked);
@@ -163,7 +169,6 @@ export default function StudentPortalPage() {
       setFlash({ type: "danger", text: validation.error });
       return;
     }
-    if (preview) URL.revokeObjectURL(preview);
     setFile(picked);
     setPreview(
       picked.type.startsWith("image/") ? URL.createObjectURL(picked) : null
@@ -171,7 +176,6 @@ export default function StudentPortalPage() {
   };
 
   const clearFile = () => {
-    if (preview) URL.revokeObjectURL(preview);
     setFile(null);
     setPreview(null);
     if (fileRef.current) fileRef.current.value = "";

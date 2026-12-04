@@ -8,6 +8,22 @@ import {
 } from "@/store";
 import type { ComplaintUpdate, Evidence } from "@/types/campuscare";
 
+function getSafeEvidenceUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export function EvidenceGallery({
   evidences,
   onPreviewImage,
@@ -28,6 +44,7 @@ export function EvidenceGallery({
   return (
     <>
       {evidences.map((ev) => {
+        const safeUrl = getSafeEvidenceUrl(ev.signedUrl);
         const badgeLabel =
           ev.evidenceType === "resolution"
             ? "Resolution Proof"
@@ -35,7 +52,7 @@ export function EvidenceGallery({
 
         return (
           <div key={ev.evidenceID} className="evidence-card">
-            {ev.signedUrl ? (
+            {safeUrl ? (
               ev.isPdf ? (
                 <div className="pdf-preview-box">
                   <strong style={{ fontSize: "14px" }}>PDF Document</strong>
@@ -45,12 +62,12 @@ export function EvidenceGallery({
                 </div>
               ) : (
                 <img
-                  src={ev.signedUrl}
+                  src={safeUrl}
                   alt={ev.evidenceName}
                   style={onPreviewImage ? { cursor: "zoom-in" } : undefined}
                   onClick={() => {
-                    if (onPreviewImage && ev.signedUrl) {
-                      onPreviewImage(ev.signedUrl);
+                    if (onPreviewImage && safeUrl) {
+                      onPreviewImage(safeUrl);
                     }
                   }}
                 />
@@ -80,19 +97,19 @@ export function EvidenceGallery({
                 </div>
               </div>
               <div style={{ display: "flex", gap: "6px", flexShrink: 0 }}>
-                {onPreviewImage && ev.signedUrl && !ev.isPdf && (
+                {onPreviewImage && safeUrl && !ev.isPdf && (
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
                     style={{ padding: "4px 10px", fontSize: "11px" }}
-                    onClick={() => ev.signedUrl && onPreviewImage(ev.signedUrl)}
+                    onClick={() => onPreviewImage(safeUrl)}
                   >
                     Preview
                   </button>
                 )}
-                {ev.signedUrl && (
+                {safeUrl && (
                   <a
-                    href={ev.signedUrl}
+                    href={safeUrl}
                     target="_blank"
                     rel="noreferrer"
                     className="btn btn-secondary btn-sm"
