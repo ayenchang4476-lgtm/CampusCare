@@ -1,27 +1,40 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
-  COMPLAINT_CATEGORIES,
-  COMPLAINT_STATUSES,
-  Complaint,
-  ComplaintStatus,
+  COMPLAINT_STATUS_OPTIONS,
   formatShortDate,
   formatTicketId,
+  getStatusLabel,
   StatusBadge,
   useCampusCare,
+  type Complaint,
+  type ComplaintCategory,
+  type ComplaintLocation,
+  type ComplaintStatus,
 } from "@/store";
+import { getPortalPathForRole } from "@/lib/auth/roles";
+import {
+  ComplaintUpdatesList,
+  EvidenceGallery,
+} from "@/components/ComplaintDetailsShared";
 
-type AdminPageTab = "dashboard" | "complaints" | "staff" | "reports";
+type AdminPageTab =
+  | "dashboard"
+  | "complaints"
+  | "staff"
+  | "catalog"
+  | "reports"
+  | "profile";
 
 const PAGE_SIZE = 8;
 
-const STATUS_TRANSITIONS: Record<ComplaintStatus, ComplaintStatus[]> = {
-  Pending: ["Pending", "Verified"],
-  Verified: ["Verified", "Pending", "In Progress"],
-  "In Progress": ["In Progress", "Verified", "Resolved"],
-  Resolved: ["Resolved", "Verified"],
+const STATUS_COLORS: Record<ComplaintStatus, string> = {
+  pending: "#f59e0b",
+  in_progress: "#0284c7",
+  resolved: "#10b981",
+  rejected: "#dc2626",
 };
 
 const PAGE_META: Record<
@@ -36,12 +49,18 @@ const PAGE_META: Record<
   complaints: {
     eyebrow: "Complaint management",
     title: "Complaints",
-    description: "Review submissions, assign ownership, and move things forward.",
+    description: "Review submissions, assign staff owners, and track progress.",
   },
   staff: {
     eyebrow: "Your campus team",
     title: "Staff Management",
     description: "A balanced workload starts with a clear view of your team.",
+  },
+  catalog: {
+    eyebrow: "Reference catalog",
+    title: "Categories & Locations",
+    description:
+      "Manage active complaint categories and campus locations available to students.",
   },
   reports: {
     eyebrow: "Insights & outcomes",
@@ -49,18 +68,38 @@ const PAGE_META: Record<
     description:
       "Understand the volume, progress, and resolution of campus concerns.",
   },
+  profile: {
+    eyebrow: "Account & directory",
+    title: "Admin Profile & Users",
+    description: "Update your administrator name, password, and view user profiles.",
+  },
 };
 
 export default function AdminPortalPage() {
+  const router = useRouter();
   const {
     isReady,
+    dataLoading,
     storageMode,
+    currentUser,
+    categories,
+    locations,
     allComplaints,
     staffAccounts,
+    allProfiles,
     flash,
     clearFlash,
+    setFlash,
+    logout,
+    updateProfile,
+    updatePassword,
     adminUpdateComplaint,
-    submitComplaintAsAdmin,
+    adminDeleteComplaint,
+    adminDeleteFeedback,
+    adminSaveCategory,
+    adminDeleteCategory,
+    adminSaveLocation,
+    adminDeleteLocation,
   } = useCampusCare();
 
   const [tab, setTab] = useState<AdminPageTab>("dashboard");
@@ -70,30 +109,72 @@ export default function AdminPortalPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
-  const [staffFilterId, setStaffFilterId] = useState<number | null>(null);
+  const [staffFilterId, setStaffFilterId] = useState<string | null>(null);
   const [sortOrder, setSortOrder] = useState<"newest" | "oldest" | "title">(
     "newest"
   );
   const [pageNumber, setPageNumber] = useState(1);
 
   // Detail/Assign Modal
-  const [editingComplaint, setEditingComplaint] = useState<Complaint | null>(
+  const [editingComplaintId, setEditingComplaintId] = useState<number | null>(
     null
   );
   const [editStaffId, setEditStaffId] = useState<string>("");
-  const [editStatus, setEditStatus] = useState<ComplaintStatus>("Pending");
+  const [editStatus, setEditStatus] = useState<ComplaintStatus>("pending");
+  const [editNote, setEditNote] = useState("");
+  const [modalSaving, setModalSaving] = useState(false);
   const [modalError, setModalError] = useState("");
+  const [lightbox, setLightbox] = useState<string | null>(null);
 
-  // New Complaint Modal
-  const [showNewModal, setShowNewModal] = useState(false);
-  const [newTitle, setNewTitle] = useState("");
-  const [newStudentName, setNewStudentName] = useState("");
-  const [newStudentNim, setNewStudentNim] = useState("");
-  const [newCategory, setNewCategory] = useState<string>(
-    COMPLAINT_CATEGORIES[0]
+  // Catalog Forms
+  const [editingCategory, setEditingCategory] =
+    useState<ComplaintCategory | null>(null);
+  const [catName, setCatName] = useState("");
+  const [catDesc, setCatDesc] = useState("");
+  const [catActive, setCatActive] = useState(true);
+  const [savingCat, setSavingCat] = useState(false);
+  const [catError, setCatError] = useState("");
+
+  const [editingLocation, setEditingLocation] =
+    useState<ComplaintLocation | null>(null);
+  const [locName, setLocName] = useState("");
+  const [locDesc, setLocDesc] = useState("");
+  const [locActive, setLocActive] = useState(true);
+  const [savingLoc, setSavingLoc] = useState(false);
+  const [locError, setLocError] = useState("");
+
+  // Admin Profile
+  const [adminName, setAdminName] = useState("");
+  const [savingAdminProfile, setSavingAdminProfile] = useState(false);
+  const [newPass, setNewPass] = useState("");
+  const [confirmPass, setConfirmPass] = useState("");
+  const [savingPass, setSavingPass] = useState(false);
+
+  useEffect(() => {
+    if (!isReady) return;
+    if (!currentUser) {
+      router.replace("/login");
+      return;
+    }
+    if (currentUser.roleName !== "admin") {
+      router.replace(getPortalPathForRole(currentUser.roleName));
+    }
+  }, [isReady, currentUser, router]);
+
+  useEffect(() => {
+    if (currentUser) {
+      setAdminName(currentUser.userName);
+    }
+  }, [currentUser]);
+
+  const editingComplaint = useMemo(
+    () =>
+      editingComplaintId !== null
+        ? allComplaints.find((c) => c.complaintID === editingComplaintId) ??
+          null
+        : null,
+    [allComplaints, editingComplaintId]
   );
-  const [newLocation, setNewLocation] = useState("");
-  const [newDesc, setNewDesc] = useState("");
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -105,7 +186,6 @@ export default function AdminPortalPage() {
         e.key === "/" &&
         !isEditing &&
         !editingComplaint &&
-        !showNewModal &&
         !e.ctrlKey &&
         !e.metaKey
       ) {
@@ -115,19 +195,21 @@ export default function AdminPortalPage() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editingComplaint, showNewModal]);
+  }, [editingComplaint]);
 
   const countStatus = (s: ComplaintStatus) =>
     allComplaints.filter((c) => c.complaintStatus === s).length;
 
   const totalCount = allComplaints.length;
-  const pendingCount = countStatus("Pending");
-  const verifiedCount = countStatus("Verified");
-  const inProgressCount = countStatus("In Progress");
-  const resolvedCount = countStatus("Resolved");
-  const activeWorkCount = verifiedCount + inProgressCount;
+  const pendingCount = countStatus("pending");
+  const inProgressCount = countStatus("in_progress");
+  const resolvedCount = countStatus("resolved");
+  const rejectedCount = countStatus("rejected");
   const unassignedCount = allComplaints.filter(
-    (c) => !c.staffID && c.complaintStatus !== "Resolved"
+    (c) =>
+      !c.staffID &&
+      c.complaintStatus !== "resolved" &&
+      c.complaintStatus !== "rejected"
   ).length;
 
   const filteredComplaints = useMemo(() => {
@@ -149,12 +231,7 @@ export default function AdminPortalPage() {
         .toLowerCase();
 
       const statusMatch =
-        statusFilter === "all" ||
-        (statusFilter === "active"
-          ? c.complaintStatus === "Verified" ||
-            c.complaintStatus === "In Progress"
-          : c.complaintStatus === statusFilter);
-
+        statusFilter === "all" || c.complaintStatus === statusFilter;
       const categoryMatch =
         categoryFilter === "all" || c.complaintCategory === categoryFilter;
       const staffMatch = !staffFilterId || c.staffID === staffFilterId;
@@ -192,7 +269,7 @@ export default function AdminPortalPage() {
 
   const attentionList = useMemo(() => {
     return allComplaints
-      .filter((c) => c.complaintStatus === "Pending")
+      .filter((c) => c.complaintStatus === "pending")
       .sort(
         (a, b) =>
           new Date(a.complaintDate).getTime() -
@@ -202,18 +279,31 @@ export default function AdminPortalPage() {
   }, [allComplaints]);
 
   const categoryBreakdown = useMemo(() => {
-    const categories = Array.from(
+    const names = Array.from(
       new Set([
-        ...COMPLAINT_CATEGORIES,
+        ...categories.map((c) => c.category_name),
         ...allComplaints.map((c) => c.complaintCategory),
       ])
     );
-    return categories
+    return names
       .map((cat) => ({
         category: cat,
         count: allComplaints.filter((c) => c.complaintCategory === cat).length,
       }))
       .sort((a, b) => b.count - a.count);
+  }, [categories, allComplaints]);
+
+  const locationBreakdown = useMemo(() => {
+    const names = Array.from(
+      new Set(allComplaints.map((c) => c.complaintLocation))
+    );
+    return names
+      .map((loc) => ({
+        location: loc,
+        count: allComplaints.filter((c) => c.complaintLocation === loc).length,
+      }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 6);
   }, [allComplaints]);
 
   const resetFilters = () => {
@@ -226,48 +316,70 @@ export default function AdminPortalPage() {
   };
 
   const openDetails = (c: Complaint) => {
-    setEditingComplaint(c);
-    setEditStaffId(c.staffID ? String(c.staffID) : "");
+    setEditingComplaintId(c.complaintID);
+    setEditStaffId(c.staffID ?? "");
     setEditStatus(c.complaintStatus);
+    setEditNote("");
     setModalError("");
   };
 
   const handleSaveDetails = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingComplaint) return;
+    if (!editingComplaint || modalSaving) return;
 
+    if (editingComplaint.staffID && !editStaffId) {
+      setModalError(
+        "An assigned complaint cannot be unassigned here. Select a staff member."
+      );
+      return;
+    }
+
+    setModalSaving(true);
+    setModalError("");
     const res = await adminUpdateComplaint({
       complaintID: editingComplaint.complaintID,
       complaintStatus: editStatus,
-      staffID: editStaffId ? Number(editStaffId) : null,
+      staffID: editStaffId,
+      progressNote: editNote,
     });
+    setModalSaving(false);
 
     if (!res.ok) {
       setModalError(res.error ?? "Unable to update complaint.");
       return;
     }
 
-    setEditingComplaint(null);
+    setEditingComplaintId(null);
   };
 
-  const handleCreateAdminComplaint = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await submitComplaintAsAdmin({
-      studentName: newStudentName,
-      studentNim: newStudentNim,
-      complaintCategory: newCategory,
-      complaintLocation: newLocation,
-      complaintTitle: newTitle,
-      complaintDescription: newDesc,
-    });
+  const handleDeleteComplaint = async () => {
+    if (!editingComplaint || modalSaving) return;
+    if (
+      !window.confirm(
+        `Delete complaint ${formatTicketId(editingComplaint.complaintID)} permanently?`
+      )
+    ) {
+      return;
+    }
+    setModalSaving(true);
+    const res = await adminDeleteComplaint(editingComplaint.complaintID);
+    setModalSaving(false);
+    if (!res.ok) {
+      setModalError(res.error ?? "Unable to delete complaint.");
+      return;
+    }
+    setEditingComplaintId(null);
+  };
 
-    setShowNewModal(false);
-    setNewTitle("");
-    setNewStudentName("");
-    setNewStudentNim("");
-    setNewLocation("");
-    setNewDesc("");
-    setTab("complaints");
+  const handleDeleteFeedback = async (feedbackId: number) => {
+    if (modalSaving) return;
+    if (!window.confirm("Delete this student feedback?")) return;
+    setModalSaving(true);
+    const res = await adminDeleteFeedback(feedbackId);
+    setModalSaving(false);
+    if (!res.ok) {
+      setModalError(res.error ?? "Unable to delete feedback.");
+    }
   };
 
   const handleExportCSV = () => {
@@ -298,13 +410,13 @@ export default function AdminPortalPage() {
         [
           formatTicketId(r.complaintID),
           r.studentName,
-          r.studentNim,
+          r.studentNim ?? "",
           r.complaintTitle,
           r.complaintCategory,
           r.complaintLocation,
           r.complaintDescription,
           r.complaintDate,
-          r.complaintStatus,
+          getStatusLabel(r.complaintStatus),
           r.staffName ?? "Unassigned",
         ]
           .map(escapeCell)
@@ -326,13 +438,22 @@ export default function AdminPortalPage() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  if (!isReady) {
+  if (!isReady || !currentUser || currentUser.roleName !== "admin") {
     return (
-      <div style={{ padding: "60px", textAlign: "center" }}>
+      <div className="loading-screen">
         Loading CampusCare Admin Portal...
       </div>
     );
   }
+
+  const adminInitials =
+    currentUser.userName
+      .split(" ")
+      .filter(Boolean)
+      .map((p) => p[0])
+      .join("")
+      .slice(0, 2)
+      .toUpperCase() || "AD";
 
   const meta = PAGE_META[tab];
 
@@ -419,6 +540,24 @@ export default function AdminPortalPage() {
 
           <button
             type="button"
+            className={`admin-nav-btn ${tab === "catalog" ? "active" : ""}`}
+            onClick={() => setTab("catalog")}
+          >
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+            >
+              <path d="M4 6h16M4 12h16M4 18h10" />
+            </svg>
+            <span className="admin-nav-text">Categories &amp; Locations</span>
+          </button>
+
+          <button
+            type="button"
             className={`admin-nav-btn ${tab === "reports" ? "active" : ""}`}
             onClick={() => setTab("reports")}
           >
@@ -434,36 +573,41 @@ export default function AdminPortalPage() {
             </svg>
             <span className="admin-nav-text">Reports</span>
           </button>
-        </nav>
 
-        <div className="admin-portal-links">
-          <div className="admin-nav-label" style={{ paddingLeft: "8px" }}>
-            Connected Portals
-          </div>
-          <Link href="/student" className="admin-portal-link">
-            <span>Student Portal</span>
-            <span>↗</span>
-          </Link>
-          <Link href="/staff" className="admin-portal-link">
-            <span>Staff Portal</span>
-            <span>↗</span>
-          </Link>
-        </div>
+          <button
+            type="button"
+            className={`admin-nav-btn ${tab === "profile" ? "active" : ""}`}
+            onClick={() => setTab("profile")}
+          >
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+            >
+              <circle cx="12" cy="8" r="4" />
+              <path d="M4 20a8 8 0 0 1 16 0" />
+            </svg>
+            <span className="admin-nav-text">Profile &amp; Users</span>
+          </button>
+        </nav>
 
         <div className="admin-sidebar-bottom">
           <div className="admin-sidebar-note">
             <strong>A better campus, together.</strong>
             <p>
-              Review student reports, assign staff owners, and sync live with
-              Student &amp; Staff portals.
+              Review student reports, assign staff owners via RPC, and manage
+              campus categories &amp; locations.
             </p>
           </div>
 
           <div className="admin-profile">
-            <div className="admin-avatar">AU</div>
+            <div className="admin-avatar">{adminInitials}</div>
             <div className="admin-profile-text">
-              <strong>Admin User</strong>
-              <small>Superadmin</small>
+              <strong>{currentUser.userName}</strong>
+              <small>{currentUser.userEmail}</small>
             </div>
             <button
               type="button"
@@ -513,8 +657,23 @@ export default function AdminPortalPage() {
             </button>
             <span className="admin-status-pill">
               <span className="admin-status-dot" />
-              {storageMode === "supabase" ? "Supabase Live" : "Unified Demo Sync"}
+              {dataLoading
+                ? "Syncing..."
+                : storageMode === "supabase"
+                ? "Supabase Live"
+                : "Supabase Offline"}
             </span>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={async () => {
+                await logout();
+                router.replace("/login");
+                router.refresh();
+              }}
+            >
+              Logout
+            </button>
           </div>
         </header>
 
@@ -548,15 +707,9 @@ export default function AdminPortalPage() {
                 type="button"
                 className="btn btn-secondary btn-sm"
                 onClick={handleExportCSV}
+                disabled={allComplaints.length === 0}
               >
                 Export {tab === "complaints" ? "filtered CSV" : "report"}
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => setShowNewModal(true)}
-              >
-                + New complaint
               </button>
             </div>
           </div>
@@ -599,7 +752,7 @@ export default function AdminPortalPage() {
                   className="admin-metric"
                   onClick={() => {
                     resetFilters();
-                    setStatusFilter("Pending");
+                    setStatusFilter("pending");
                     setTab("complaints");
                   }}
                 >
@@ -621,7 +774,7 @@ export default function AdminPortalPage() {
                   </div>
                   <span className="admin-metric-value">{pendingCount}</span>
                   <span className="admin-metric-note">
-                    Awaiting verification
+                    Awaiting review &amp; assignment
                   </span>
                 </button>
 
@@ -630,12 +783,12 @@ export default function AdminPortalPage() {
                   className="admin-metric"
                   onClick={() => {
                     resetFilters();
-                    setStatusFilter("active");
+                    setStatusFilter("in_progress");
                     setTab("complaints");
                   }}
                 >
                   <div className="admin-metric-top">
-                    <span className="admin-metric-label">Active work</span>
+                    <span className="admin-metric-label">In progress</span>
                     <span className="admin-metric-icon purple">
                       <svg
                         width="18"
@@ -649,9 +802,9 @@ export default function AdminPortalPage() {
                       </svg>
                     </span>
                   </div>
-                  <span className="admin-metric-value">{activeWorkCount}</span>
+                  <span className="admin-metric-value">{inProgressCount}</span>
                   <span className="admin-metric-note">
-                    Verified + in progress
+                    Active staff resolution
                   </span>
                 </button>
 
@@ -660,7 +813,7 @@ export default function AdminPortalPage() {
                   className="admin-metric"
                   onClick={() => {
                     resetFilters();
-                    setStatusFilter("Resolved");
+                    setStatusFilter("resolved");
                     setTab("complaints");
                   }}
                 >
@@ -716,31 +869,48 @@ export default function AdminPortalPage() {
                         </tr>
                       </thead>
                       <tbody>
-                        {allComplaints.slice(0, 5).map((c) => (
-                          <tr key={c.complaintID}>
-                            <td>
-                              <strong style={{ display: "block", color: "#060817" }}>
-                                {c.complaintTitle}
-                              </strong>
-                              <small style={{ color: "#7A8499" }}>
-                                {formatTicketId(c.complaintID)} · {c.studentName}
-                              </small>
-                            </td>
-                            <td>
-                              <StatusBadge status={c.complaintStatus} />
-                            </td>
-                            <td style={{ textAlign: "right" }}>
-                              <button
-                                type="button"
-                                className="btn btn-secondary btn-sm"
-                                style={{ padding: "5px 12px" }}
-                                onClick={() => openDetails(c)}
-                              >
-                                View →
-                              </button>
+                        {allComplaints.length === 0 ? (
+                          <tr>
+                            <td
+                              colSpan={3}
+                              style={{
+                                textAlign: "center",
+                                padding: "32px 16px",
+                                color: "#7A8499",
+                              }}
+                            >
+                              {dataLoading
+                                ? "Loading complaints..."
+                                : "No complaints submitted yet."}
                             </td>
                           </tr>
-                        ))}
+                        ) : (
+                          allComplaints.slice(0, 5).map((c) => (
+                            <tr key={c.complaintID}>
+                              <td>
+                                <strong style={{ display: "block", color: "#060817" }}>
+                                  {c.complaintTitle}
+                                </strong>
+                                <small style={{ color: "#7A8499" }}>
+                                  {formatTicketId(c.complaintID)} · {c.studentName}
+                                </small>
+                              </td>
+                              <td>
+                                <StatusBadge status={c.complaintStatus} />
+                              </td>
+                              <td style={{ textAlign: "right" }}>
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  style={{ padding: "5px 12px" }}
+                                  onClick={() => openDetails(c)}
+                                >
+                                  View →
+                                </button>
+                              </td>
+                            </tr>
+                          ))
+                        )}
                       </tbody>
                     </table>
                   </div>
@@ -801,7 +971,7 @@ export default function AdminPortalPage() {
                               marginBottom: "10px",
                             }}
                           >
-                            {c.complaintLocation ?? "Location not specified"}
+                            {c.complaintLocation}
                           </p>
                           <button
                             type="button"
@@ -836,39 +1006,26 @@ export default function AdminPortalPage() {
                 </div>
                 <div style={{ padding: "26px" }}>
                   <div className="admin-segment-track">
-                    {COMPLAINT_STATUSES.map((st) => {
+                    {COMPLAINT_STATUS_OPTIONS.map((st) => {
                       const cnt = countStatus(st);
                       const pct = totalCount ? (cnt / totalCount) * 100 : 0;
-                      const color =
-                        st === "Pending"
-                          ? "#f59e0b"
-                          : st === "Verified"
-                          ? "#3b82f6"
-                          : st === "In Progress"
-                          ? "#765C9A"
-                          : "#10b981";
                       return (
                         <span
                           key={st}
-                          style={{ width: `${pct}%`, background: color }}
+                          style={{
+                            width: `${pct}%`,
+                            background: STATUS_COLORS[st],
+                          }}
                         />
                       );
                     })}
                   </div>
                   <div className="admin-legend">
-                    {COMPLAINT_STATUSES.map((st) => {
+                    {COMPLAINT_STATUS_OPTIONS.map((st) => {
                       const cnt = countStatus(st);
                       const pct = totalCount
                         ? Math.round((cnt / totalCount) * 100)
                         : 0;
-                      const color =
-                        st === "Pending"
-                          ? "#f59e0b"
-                          : st === "Verified"
-                          ? "#3b82f6"
-                          : st === "In Progress"
-                          ? "#765C9A"
-                          : "#10b981";
                       return (
                         <div key={st}>
                           <div
@@ -885,10 +1042,10 @@ export default function AdminPortalPage() {
                                 width: "10px",
                                 height: "10px",
                                 borderRadius: "50%",
-                                background: color,
+                                background: STATUS_COLORS[st],
                               }}
                             />
-                            {st}
+                            {getStatusLabel(st)}
                           </div>
                           <div
                             style={{
@@ -947,12 +1104,11 @@ export default function AdminPortalPage() {
                   }}
                 >
                   <option value="all">All statuses</option>
-                  {COMPLAINT_STATUSES.map((s) => (
+                  {COMPLAINT_STATUS_OPTIONS.map((s) => (
                     <option key={s} value={s}>
-                      {s}
+                      {getStatusLabel(s)}
                     </option>
                   ))}
-                  <option value="active">Active work</option>
                 </select>
                 <select
                   className="form-select"
@@ -964,9 +1120,9 @@ export default function AdminPortalPage() {
                   }}
                 >
                   <option value="all">All categories</option>
-                  {COMPLAINT_CATEGORIES.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
+                  {categoryBreakdown.map(({ category }) => (
+                    <option key={category} value={category}>
+                      {category}
                     </option>
                   ))}
                 </select>
@@ -1013,7 +1169,9 @@ export default function AdminPortalPage() {
                           colSpan={7}
                           style={{ textAlign: "center", padding: "48px 20px" }}
                         >
-                          No matching complaints found.
+                          {dataLoading
+                            ? "Loading complaints..."
+                            : "No matching complaints found."}
                         </td>
                       </tr>
                     ) : (
@@ -1027,8 +1185,7 @@ export default function AdminPortalPage() {
                               {c.complaintTitle}
                             </strong>
                             <small style={{ color: "#7A8499" }}>
-                              {c.studentName} ·{" "}
-                              {c.complaintLocation ?? "Campus Building"}
+                              {c.studentName} · {c.complaintLocation}
                             </small>
                           </td>
                           <td>
@@ -1100,9 +1257,9 @@ export default function AdminPortalPage() {
                     disabled={currentPage <= 1}
                     onClick={() => setPageNumber((p) => Math.max(1, p - 1))}
                   >
-                    ← Prev
+                    Previous
                   </button>
-                  <span style={{ fontWeight: 600, color: "#060817" }}>
+                  <span>
                     Page {currentPage} of {totalPages}
                   </span>
                   <button
@@ -1113,7 +1270,7 @@ export default function AdminPortalPage() {
                       setPageNumber((p) => Math.min(totalPages, p + 1))
                     }
                   >
-                    Next →
+                    Next
                   </button>
                 </div>
               </div>
@@ -1123,112 +1280,515 @@ export default function AdminPortalPage() {
           {/* TAB 3: STAFF MANAGEMENT */}
           {tab === "staff" && (
             <div className="admin-staff-grid">
-              {staffAccounts.map((person) => {
-                const activeWorkload = allComplaints.filter(
-                  (c) =>
-                    c.staffID === person.userID &&
-                    c.complaintStatus !== "Resolved"
-                ).length;
-                const resolvedWorkload = allComplaints.filter(
-                  (c) =>
-                    c.staffID === person.userID &&
-                    c.complaintStatus === "Resolved"
-                ).length;
-                const initials = person.userName
-                  .split(" ")
-                  .map((p) => p[0])
-                  .join("")
-                  .slice(0, 2)
-                  .toUpperCase();
+              {staffAccounts.length === 0 ? (
+                <div className="admin-panel" style={{ padding: "36px", textAlign: "center" }}>
+                  No Staff profiles found in Supabase.
+                </div>
+              ) : (
+                staffAccounts.map((person) => {
+                  const activeWorkload = allComplaints.filter(
+                    (c) =>
+                      c.staffID === person.id &&
+                      c.complaintStatus !== "resolved" &&
+                      c.complaintStatus !== "rejected"
+                  ).length;
+                  const resolvedWorkload = allComplaints.filter(
+                    (c) =>
+                      c.staffID === person.id &&
+                      c.complaintStatus === "resolved"
+                  ).length;
+                  const initials = person.fullName
+                    .split(" ")
+                    .filter(Boolean)
+                    .map((p) => p[0])
+                    .join("")
+                    .slice(0, 2)
+                    .toUpperCase();
 
-                return (
-                  <article key={person.userID} className="admin-staff-card">
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "14px",
-                        marginBottom: "18px",
-                        paddingBottom: "18px",
-                        borderBottom: "1px solid #E3E8EF",
-                      }}
-                    >
-                      <div className="admin-avatar">{initials}</div>
-                      <div>
-                        <h2
-                          style={{
-                            fontFamily: "var(--font-serif)",
-                            fontSize: "18px",
-                            color: "#060817",
-                          }}
-                        >
-                          {person.userName}
-                        </h2>
-                        <p style={{ fontSize: "13px", color: "#7A8499" }}>
-                          {person.staffTitle ?? "Staff Member"}
-                        </p>
+                  return (
+                    <article key={person.id} className="admin-staff-card">
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "14px",
+                          marginBottom: "18px",
+                          paddingBottom: "18px",
+                          borderBottom: "1px solid #E3E8EF",
+                        }}
+                      >
+                        <div className="admin-avatar">{initials || "ST"}</div>
+                        <div>
+                          <h2
+                            style={{
+                              fontFamily: "var(--font-serif)",
+                              fontSize: "18px",
+                              color: "#060817",
+                            }}
+                          >
+                            {person.fullName}
+                          </h2>
+                          <p style={{ fontSize: "13px", color: "#7A8499" }}>
+                            {person.staffTitle ?? "Staff Member"}
+                          </p>
+                        </div>
                       </div>
-                    </div>
 
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        fontSize: "13px",
-                        marginBottom: "10px",
-                      }}
-                    >
-                      <span style={{ color: "#7A8499" }}>Department</span>
-                      <strong style={{ color: "#060817" }}>
-                        {person.department ?? "Operations"}
-                      </strong>
-                    </div>
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        fontSize: "13px",
-                        marginBottom: "10px",
-                      }}
-                    >
-                      <span style={{ color: "#7A8499" }}>Active workload</span>
-                      <strong style={{ color: "#060817" }}>
-                        {activeWorkload} complaints
-                      </strong>
-                    </div>
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        fontSize: "13px",
-                        marginBottom: "18px",
-                      }}
-                    >
-                      <span style={{ color: "#7A8499" }}>Resolved</span>
-                      <strong style={{ color: "#16a34a" }}>
-                        {resolvedWorkload}
-                      </strong>
-                    </div>
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          fontSize: "13px",
+                          marginBottom: "10px",
+                        }}
+                      >
+                        <span style={{ color: "#7A8499" }}>Department</span>
+                        <strong style={{ color: "#060817" }}>
+                          {person.department ?? "Operations"}
+                        </strong>
+                      </div>
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          fontSize: "13px",
+                          marginBottom: "10px",
+                        }}
+                      >
+                        <span style={{ color: "#7A8499" }}>Active workload</span>
+                        <strong style={{ color: "#060817" }}>
+                          {activeWorkload} complaints
+                        </strong>
+                      </div>
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          fontSize: "13px",
+                          marginBottom: "18px",
+                        }}
+                      >
+                        <span style={{ color: "#7A8499" }}>Resolved</span>
+                        <strong style={{ color: "#16a34a" }}>
+                          {resolvedWorkload}
+                        </strong>
+                      </div>
 
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      style={{ width: "100%" }}
-                      onClick={() => {
-                        resetFilters();
-                        setStaffFilterId(person.userID);
-                        setTab("complaints");
-                      }}
-                    >
-                      View assigned complaints →
-                    </button>
-                  </article>
-                );
-              })}
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        style={{ width: "100%" }}
+                        onClick={() => {
+                          resetFilters();
+                          setStaffFilterId(person.id);
+                          setTab("complaints");
+                        }}
+                      >
+                        View assigned complaints →
+                      </button>
+                    </article>
+                  );
+                })
+              )}
             </div>
           )}
 
-          {/* TAB 4: REPORTS */}
+          {/* TAB 4: CATEGORIES & LOCATIONS */}
+          {tab === "catalog" && (
+            <div className="admin-two-col equal">
+              {/* Categories Panel */}
+              <section className="admin-panel">
+                <div className="admin-panel-head">
+                  <div>
+                    <h2>Complaint Categories ({categories.length})</h2>
+                    <p>Active and inactive categories</p>
+                  </div>
+                </div>
+                <div style={{ padding: "20px 24px", borderBottom: "1px solid #E3E8EF" }}>
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (savingCat) return;
+                      setSavingCat(true);
+                      setCatError("");
+                      const res = await adminSaveCategory({
+                        categoryId: editingCategory?.category_id,
+                        categoryName: catName,
+                        description: catDesc,
+                        isActive: catActive,
+                      });
+                      setSavingCat(false);
+                      if (!res.ok) {
+                        setCatError(res.error ?? "Unable to save category.");
+                        return;
+                      }
+                      setEditingCategory(null);
+                      setCatName("");
+                      setCatDesc("");
+                      setCatActive(true);
+                    }}
+                  >
+                    <div className="form-group">
+                      <label className="form-label">
+                        {editingCategory
+                          ? `Edit Category #${editingCategory.category_id}`
+                          : "New Category Name"}
+                      </label>
+                      <input
+                        className="form-control"
+                        value={catName}
+                        onChange={(e) => setCatName(e.target.value)}
+                        placeholder="e.g. Facilities"
+                        required
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">Description (Optional)</label>
+                      <input
+                        className="form-control"
+                        value={catDesc}
+                        onChange={(e) => setCatDesc(e.target.value)}
+                        placeholder="Short category description"
+                      />
+                    </div>
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: "12px",
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <label
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "8px",
+                          fontSize: "13px",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={catActive}
+                          onChange={(e) => setCatActive(e.target.checked)}
+                        />
+                        Active
+                      </label>
+                      <div style={{ display: "flex", gap: "8px" }}>
+                        {editingCategory && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => {
+                              setEditingCategory(null);
+                              setCatName("");
+                              setCatDesc("");
+                              setCatActive(true);
+                              setCatError("");
+                            }}
+                          >
+                            Cancel
+                          </button>
+                        )}
+                        <button
+                          type="submit"
+                          disabled={savingCat}
+                          className="btn btn-primary btn-sm"
+                        >
+                          {savingCat
+                            ? "Saving..."
+                            : editingCategory
+                            ? "Update Category"
+                            : "Add Category"}
+                        </button>
+                      </div>
+                    </div>
+                    {catError && (
+                      <div className="alert alert-danger" style={{ marginTop: "12px", marginBottom: 0 }}>
+                        <span>{catError}</span>
+                      </div>
+                    )}
+                  </form>
+                </div>
+
+                <div style={{ overflowX: "auto" }}>
+                  <table className="admin-table">
+                    <thead>
+                      <tr>
+                        <th>Name</th>
+                        <th>Status</th>
+                        <th></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {categories.map((cat) => (
+                        <tr key={cat.category_id}>
+                          <td>
+                            <strong style={{ display: "block", color: "#060817" }}>
+                              {cat.category_name}
+                            </strong>
+                            {cat.description && (
+                              <small style={{ color: "#7A8499" }}>
+                                {cat.description}
+                              </small>
+                            )}
+                          </td>
+                          <td>
+                            <span
+                              className={`status-badge ${
+                                cat.is_active ? "badge-resolved" : "badge-rejected"
+                              }`}
+                            >
+                              <span className="status-dot" />
+                              {cat.is_active ? "Active" : "Inactive"}
+                            </span>
+                          </td>
+                          <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              style={{ marginRight: "6px", padding: "4px 10px" }}
+                              onClick={() => {
+                                setEditingCategory(cat);
+                                setCatName(cat.category_name);
+                                setCatDesc(cat.description ?? "");
+                                setCatActive(cat.is_active);
+                                setCatError("");
+                              }}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm"
+                              style={{ padding: "4px 10px" }}
+                              onClick={async () => {
+                                if (
+                                  !window.confirm(
+                                    `Delete category "${cat.category_name}"?`
+                                  )
+                                )
+                                  return;
+                                const res = await adminDeleteCategory(
+                                  cat.category_id
+                                );
+                                if (!res.ok) {
+                                  setCatError(
+                                    res.error ?? "Unable to delete category."
+                                  );
+                                }
+                              }}
+                            >
+                              Delete
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              {/* Locations Panel */}
+              <section className="admin-panel">
+                <div className="admin-panel-head">
+                  <div>
+                    <h2>Campus Locations ({locations.length})</h2>
+                    <p>Active and inactive locations</p>
+                  </div>
+                </div>
+                <div style={{ padding: "20px 24px", borderBottom: "1px solid #E3E8EF" }}>
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (savingLoc) return;
+                      setSavingLoc(true);
+                      setLocError("");
+                      const res = await adminSaveLocation({
+                        locationId: editingLocation?.location_id,
+                        locationName: locName,
+                        locationDescription: locDesc,
+                        isActive: locActive,
+                      });
+                      setSavingLoc(false);
+                      if (!res.ok) {
+                        setLocError(res.error ?? "Unable to save location.");
+                        return;
+                      }
+                      setEditingLocation(null);
+                      setLocName("");
+                      setLocDesc("");
+                      setLocActive(true);
+                    }}
+                  >
+                    <div className="form-group">
+                      <label className="form-label">
+                        {editingLocation
+                          ? `Edit Location #${editingLocation.location_id}`
+                          : "New Location Name"}
+                      </label>
+                      <input
+                        className="form-control"
+                        value={locName}
+                        onChange={(e) => setLocName(e.target.value)}
+                        placeholder="e.g. Science Building - Room 302"
+                        required
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">Description (Optional)</label>
+                      <input
+                        className="form-control"
+                        value={locDesc}
+                        onChange={(e) => setLocDesc(e.target.value)}
+                        placeholder="Building / floor notes"
+                      />
+                    </div>
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: "12px",
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <label
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "8px",
+                          fontSize: "13px",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={locActive}
+                          onChange={(e) => setLocActive(e.target.checked)}
+                        />
+                        Active
+                      </label>
+                      <div style={{ display: "flex", gap: "8px" }}>
+                        {editingLocation && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => {
+                              setEditingLocation(null);
+                              setLocName("");
+                              setLocDesc("");
+                              setLocActive(true);
+                              setLocError("");
+                            }}
+                          >
+                            Cancel
+                          </button>
+                        )}
+                        <button
+                          type="submit"
+                          disabled={savingLoc}
+                          className="btn btn-primary btn-sm"
+                        >
+                          {savingLoc
+                            ? "Saving..."
+                            : editingLocation
+                            ? "Update Location"
+                            : "Add Location"}
+                        </button>
+                      </div>
+                    </div>
+                    {locError && (
+                      <div className="alert alert-danger" style={{ marginTop: "12px", marginBottom: 0 }}>
+                        <span>{locError}</span>
+                      </div>
+                    )}
+                  </form>
+                </div>
+
+                <div style={{ overflowX: "auto" }}>
+                  <table className="admin-table">
+                    <thead>
+                      <tr>
+                        <th>Name</th>
+                        <th>Status</th>
+                        <th></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {locations.map((loc) => (
+                        <tr key={loc.location_id}>
+                          <td>
+                            <strong style={{ display: "block", color: "#060817" }}>
+                              {loc.location_name}
+                            </strong>
+                            {loc.location_description && (
+                              <small style={{ color: "#7A8499" }}>
+                                {loc.location_description}
+                              </small>
+                            )}
+                          </td>
+                          <td>
+                            <span
+                              className={`status-badge ${
+                                loc.is_active ? "badge-resolved" : "badge-rejected"
+                              }`}
+                            >
+                              <span className="status-dot" />
+                              {loc.is_active ? "Active" : "Inactive"}
+                            </span>
+                          </td>
+                          <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              style={{ marginRight: "6px", padding: "4px 10px" }}
+                              onClick={() => {
+                                setEditingLocation(loc);
+                                setLocName(loc.location_name);
+                                setLocDesc(loc.location_description ?? "");
+                                setLocActive(loc.is_active);
+                                setLocError("");
+                              }}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm"
+                              style={{ padding: "4px 10px" }}
+                              onClick={async () => {
+                                if (
+                                  !window.confirm(
+                                    `Delete location "${loc.location_name}"?`
+                                  )
+                                )
+                                  return;
+                                const res = await adminDeleteLocation(
+                                  loc.location_id
+                                );
+                                if (!res.ok) {
+                                  setLocError(
+                                    res.error ?? "Unable to delete location."
+                                  );
+                                }
+                              }}
+                            >
+                              Delete
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+          )}
+
+          {/* TAB 5: REPORTS */}
           {tab === "reports" && (
             <>
               <div className="admin-metrics">
@@ -1238,7 +1798,7 @@ export default function AdminPortalPage() {
                   </div>
                   <span className="admin-metric-value">{totalCount}</span>
                   <span className="admin-metric-note">
-                    All recorded submissions
+                    {rejectedCount} rejected · {pendingCount} pending
                   </span>
                 </div>
                 <div className="admin-metric">
@@ -1288,19 +1848,11 @@ export default function AdminPortalPage() {
                     </div>
                   </div>
                   <div style={{ padding: "24px" }}>
-                    {COMPLAINT_STATUSES.map((st) => {
+                    {COMPLAINT_STATUS_OPTIONS.map((st) => {
                       const cnt = countStatus(st);
                       const pct = totalCount
                         ? Math.round((cnt / totalCount) * 100)
                         : 0;
-                      const color =
-                        st === "Pending"
-                          ? "#f59e0b"
-                          : st === "Verified"
-                          ? "#3b82f6"
-                          : st === "In Progress"
-                          ? "#765C9A"
-                          : "#10b981";
                       return (
                         <div key={st} style={{ marginBottom: "18px" }}>
                           <div
@@ -1311,7 +1863,9 @@ export default function AdminPortalPage() {
                               marginBottom: "6px",
                             }}
                           >
-                            <span style={{ color: "#7A8499" }}>{st}</span>
+                            <span style={{ color: "#7A8499" }}>
+                              {getStatusLabel(st)}
+                            </span>
                             <strong>
                               {cnt} · {pct}%
                             </strong>
@@ -1328,7 +1882,7 @@ export default function AdminPortalPage() {
                               style={{
                                 width: `${pct}%`,
                                 height: "100%",
-                                background: color,
+                                background: STATUS_COLORS[st],
                                 borderRadius: "99px",
                               }}
                             />
@@ -1342,7 +1896,7 @@ export default function AdminPortalPage() {
                 <section className="admin-panel">
                   <div className="admin-panel-head">
                     <div>
-                      <h2>Category breakdown</h2>
+                      <h2>Category &amp; Location summary</h2>
                       <p>Where campus support is needed most</p>
                     </div>
                   </div>
@@ -1352,7 +1906,7 @@ export default function AdminPortalPage() {
                         ? Math.round((count / totalCount) * 100)
                         : 0;
                       return (
-                        <div key={category} style={{ marginBottom: "18px" }}>
+                        <div key={category} style={{ marginBottom: "16px" }}>
                           <div
                             style={{
                               display: "flex",
@@ -1386,10 +1940,193 @@ export default function AdminPortalPage() {
                         </div>
                       );
                     })}
+
+                    {locationBreakdown.length > 0 && (
+                      <div
+                        style={{
+                          marginTop: "22px",
+                          paddingTop: "16px",
+                          borderTop: "1px solid #E3E8EF",
+                        }}
+                      >
+                        <div
+                          style={{
+                            fontSize: "12px",
+                            fontWeight: 700,
+                            textTransform: "uppercase",
+                            color: "#7A8499",
+                            marginBottom: "10px",
+                          }}
+                        >
+                          Top Locations
+                        </div>
+                        {locationBreakdown.map(({ location, count }) => (
+                          <div
+                            key={location}
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              fontSize: "13px",
+                              marginBottom: "6px",
+                            }}
+                          >
+                            <span style={{ color: "#060817" }}>{location}</span>
+                            <strong>{count}</strong>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </section>
               </div>
             </>
+          )}
+
+          {/* TAB 6: ADMIN PROFILE & USERS */}
+          {tab === "profile" && (
+            <div className="admin-two-col equal">
+              <section className="admin-panel" style={{ padding: "24px" }}>
+                <h2
+                  style={{
+                    fontFamily: "var(--font-serif)",
+                    fontSize: "20px",
+                    marginBottom: "16px",
+                  }}
+                >
+                  Administrator Profile
+                </h2>
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (savingAdminProfile) return;
+                    setSavingAdminProfile(true);
+                    await updateProfile({ userName: adminName });
+                    setSavingAdminProfile(false);
+                  }}
+                  style={{ marginBottom: "28px" }}
+                >
+                  <div className="form-group">
+                    <label className="form-label">Email</label>
+                    <input
+                      className="form-control"
+                      value={currentUser.userEmail}
+                      disabled
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Full Name</label>
+                    <input
+                      className="form-control"
+                      value={adminName}
+                      onChange={(e) => setAdminName(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={savingAdminProfile}
+                    className="btn btn-primary btn-sm"
+                  >
+                    {savingAdminProfile ? "Saving..." : "Update Admin Name"}
+                  </button>
+                </form>
+
+                <h3
+                  style={{
+                    fontFamily: "var(--font-serif)",
+                    fontSize: "18px",
+                    marginBottom: "14px",
+                  }}
+                >
+                  Change Password
+                </h3>
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (savingPass) return;
+                    if (newPass.length < 6 || newPass !== confirmPass) {
+                      setFlash({
+                        type: "danger",
+                        text: "Minimum 6 characters and passwords must match.",
+                      });
+                      return;
+                    }
+                    setSavingPass(true);
+                    const ok = await updatePassword(newPass);
+                    setSavingPass(false);
+                    if (ok) {
+                      setNewPass("");
+                      setConfirmPass("");
+                    }
+                  }}
+                >
+                  <div className="form-group">
+                    <label className="form-label">New Password</label>
+                    <input
+                      type="password"
+                      className="form-control"
+                      value={newPass}
+                      onChange={(e) => setNewPass(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Confirm Password</label>
+                    <input
+                      type="password"
+                      className="form-control"
+                      value={confirmPass}
+                      onChange={(e) => setConfirmPass(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={savingPass}
+                    className="btn btn-secondary btn-sm"
+                  >
+                    {savingPass ? "Updating..." : "Update Password"}
+                  </button>
+                </form>
+              </section>
+
+              <section className="admin-panel">
+                <div className="admin-panel-head">
+                  <div>
+                    <h2>Registered Profiles ({allProfiles.length})</h2>
+                    <p>Profiles visible to Admin under RLS</p>
+                  </div>
+                </div>
+                <div style={{ overflowX: "auto" }}>
+                  <table className="admin-table">
+                    <thead>
+                      <tr>
+                        <th>Name</th>
+                        <th>Details</th>
+                        <th>Role ID</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {allProfiles.map((p) => (
+                        <tr key={p.id}>
+                          <td>
+                            <strong style={{ color: "#060817" }}>
+                              {p.full_name || "Unnamed User"}
+                            </strong>
+                          </td>
+                          <td style={{ fontSize: "12.5px", color: "#7A8499" }}>
+                            {p.student_nim
+                              ? `NIM: ${p.student_nim}`
+                              : p.department || p.faculty || "—"}
+                          </td>
+                          <td>{p.role_id}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
           )}
         </main>
       </div>
@@ -1399,7 +2136,7 @@ export default function AdminPortalPage() {
         <div
           className="admin-modal-backdrop"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setEditingComplaint(null);
+            if (e.target === e.currentTarget) setEditingComplaintId(null);
           }}
         >
           <div className="admin-modal">
@@ -1430,7 +2167,7 @@ export default function AdminPortalPage() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => setEditingComplaint(null)}
+                  onClick={() => setEditingComplaintId(null)}
                   className="btn btn-secondary btn-sm"
                   style={{ padding: "6px 12px" }}
                 >
@@ -1470,7 +2207,7 @@ export default function AdminPortalPage() {
                         fontWeight: 700,
                       }}
                     >
-                      Student ID
+                      Student ID (NIM)
                     </div>
                     <div>{editingComplaint.studentNim ?? "-"}</div>
                   </div>
@@ -1523,8 +2260,7 @@ export default function AdminPortalPage() {
                     }}
                   >
                     <strong style={{ display: "block", marginBottom: "4px" }}>
-                      {editingComplaint.complaintLocation ??
-                        "Campus Main Building"}
+                      {editingComplaint.complaintLocation}
                     </strong>
                     {editingComplaint.complaintDescription}
                   </div>
@@ -1535,19 +2271,24 @@ export default function AdminPortalPage() {
                     display: "grid",
                     gridTemplateColumns: "1fr 1fr",
                     gap: "16px",
+                    marginBottom: "16px",
                   }}
                 >
                   <div className="form-group" style={{ marginBottom: 0 }}>
-                    <label className="form-label">Assigned Staff</label>
+                    <label className="form-label">Assigned Staff (via RPC)</label>
                     <select
                       className="form-select"
                       value={editStaffId}
                       onChange={(e) => setEditStaffId(e.target.value)}
                     >
-                      <option value="">Unassigned</option>
+                      <option value="">
+                        {editingComplaint.staffID
+                          ? "Select Staff"
+                          : "Unassigned"}
+                      </option>
                       {staffAccounts.map((st) => (
-                        <option key={st.userID} value={st.userID}>
-                          {st.userName} ({st.department ?? "Staff"})
+                        <option key={st.id} value={st.id}>
+                          {st.fullName} ({st.department ?? "Staff"})
                         </option>
                       ))}
                     </select>
@@ -1562,27 +2303,100 @@ export default function AdminPortalPage() {
                         setEditStatus(e.target.value as ComplaintStatus)
                       }
                     >
-                      {STATUS_TRANSITIONS[editingComplaint.complaintStatus].map(
-                        (st) => (
-                          <option key={st} value={st}>
-                            {st}
-                          </option>
-                        )
-                      )}
+                      {COMPLAINT_STATUS_OPTIONS.map((st) => (
+                        <option key={st} value={st}>
+                          {getStatusLabel(st)}
+                        </option>
+                      ))}
                     </select>
                   </div>
                 </div>
 
-                <p
-                  style={{
-                    fontSize: "12px",
-                    color: "#7A8499",
-                    marginTop: "12px",
-                  }}
-                >
-                  Workflow: Pending → Verified → In Progress → Resolved. Assign
-                  a staff member before starting or resolving work.
-                </p>
+                <div className="form-group">
+                  <label className="form-label">Admin Note (Optional)</label>
+                  <textarea
+                    className="form-control"
+                    rows={2}
+                    placeholder="Add an internal/status note..."
+                    value={editNote}
+                    onChange={(e) => setEditNote(e.target.value)}
+                  />
+                </div>
+
+                {/* Evidence */}
+                <div style={{ marginBottom: "18px" }}>
+                  <div
+                    style={{
+                      fontSize: "11px",
+                      textTransform: "uppercase",
+                      color: "#7A8499",
+                      fontWeight: 700,
+                      marginBottom: "8px",
+                    }}
+                  >
+                    Evidence Attachments
+                  </div>
+                  <EvidenceGallery
+                    evidences={editingComplaint.evidences}
+                    onPreviewImage={(url) => setLightbox(url)}
+                  />
+                </div>
+
+                {/* Updates */}
+                <div style={{ marginBottom: "18px" }}>
+                  <div
+                    style={{
+                      fontSize: "11px",
+                      textTransform: "uppercase",
+                      color: "#7A8499",
+                      fontWeight: 700,
+                      marginBottom: "4px",
+                    }}
+                  >
+                    Status &amp; Progress History
+                  </div>
+                  <ComplaintUpdatesList updates={editingComplaint.updates} />
+                </div>
+
+                {/* Feedback */}
+                {editingComplaint.feedback && (
+                  <div
+                    style={{
+                      background: "#F4F6F9",
+                      padding: "14px",
+                      borderRadius: "12px",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: "12px",
+                    }}
+                  >
+                    <div>
+                      <div style={{ color: "#d97706", fontWeight: 700 }}>
+                        {"★".repeat(editingComplaint.feedback.feedbackRating)} (
+                        {editingComplaint.feedback.feedbackRating}/5)
+                      </div>
+                      {editingComplaint.feedback.feedbackComment && (
+                        <div style={{ fontSize: "13px", marginTop: "4px" }}>
+                          &ldquo;{editingComplaint.feedback.feedbackComment}
+                          &rdquo;
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-sm"
+                      disabled={modalSaving}
+                      onClick={() =>
+                        handleDeleteFeedback(
+                          editingComplaint.feedback!.feedbackID
+                        )
+                      }
+                    >
+                      Delete Feedback
+                    </button>
+                  </div>
+                )}
 
                 {modalError && (
                   <div
@@ -1599,166 +2413,45 @@ export default function AdminPortalPage() {
                   padding: "16px 28px",
                   borderTop: "1px solid #E3E8EF",
                   display: "flex",
-                  justifyContent: "flex-end",
+                  justifyContent: "space-between",
                   gap: "12px",
                   background: "#FAFBFC",
+                  flexWrap: "wrap",
                 }}
               >
                 <button
                   type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => setEditingComplaint(null)}
+                  className="btn btn-danger btn-sm"
+                  disabled={modalSaving}
+                  onClick={handleDeleteComplaint}
                 >
-                  Cancel
+                  Delete Complaint
                 </button>
-                <button type="submit" className="btn btn-primary btn-sm">
-                  Save changes
-                </button>
+                <div style={{ display: "flex", gap: "12px" }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setEditingComplaintId(null)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={modalSaving}
+                    className="btn btn-primary btn-sm"
+                  >
+                    {modalSaving ? "Saving..." : "Save changes"}
+                  </button>
+                </div>
               </div>
             </form>
           </div>
         </div>
       )}
 
-      {/* NEW COMPLAINT MODAL */}
-      {showNewModal && (
-        <div
-          className="admin-modal-backdrop"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setShowNewModal(false);
-          }}
-        >
-          <div className="admin-modal">
-            <form onSubmit={handleCreateAdminComplaint}>
-              <div
-                style={{
-                  padding: "24px 28px",
-                  borderBottom: "1px solid #E3E8EF",
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "flex-start",
-                }}
-              >
-                <div>
-                  <span className="admin-eyebrow">Create a submission</span>
-                  <h2
-                    style={{
-                      fontFamily: "var(--font-serif)",
-                      fontSize: "22px",
-                      color: "#060817",
-                    }}
-                  >
-                    New Complaint
-                  </h2>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowNewModal(false)}
-                  className="btn btn-secondary btn-sm"
-                >
-                  ✕
-                </button>
-              </div>
-
-              <div style={{ padding: "24px 28px" }}>
-                <div className="form-group">
-                  <label className="form-label">Complaint title *</label>
-                  <input
-                    className="form-control"
-                    required
-                    value={newTitle}
-                    onChange={(e) => setNewTitle(e.target.value)}
-                    placeholder="Briefly describe the issue"
-                  />
-                </div>
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "1fr 1fr",
-                    gap: "14px",
-                  }}
-                >
-                  <div className="form-group">
-                    <label className="form-label">Student name *</label>
-                    <input
-                      className="form-control"
-                      required
-                      value={newStudentName}
-                      onChange={(e) => setNewStudentName(e.target.value)}
-                      placeholder="Alice Smith"
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">Student ID *</label>
-                    <input
-                      className="form-control"
-                      required
-                      value={newStudentNim}
-                      onChange={(e) => setNewStudentNim(e.target.value)}
-                      placeholder="2201010250"
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">Category *</label>
-                    <select
-                      className="form-select"
-                      value={newCategory}
-                      onChange={(e) => setNewCategory(e.target.value)}
-                    >
-                      {COMPLAINT_CATEGORIES.map((cat) => (
-                        <option key={cat} value={cat}>
-                          {cat}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">Location *</label>
-                    <input
-                      className="form-control"
-                      required
-                      value={newLocation}
-                      onChange={(e) => setNewLocation(e.target.value)}
-                      placeholder="Building and room"
-                    />
-                  </div>
-                </div>
-                <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">Description *</label>
-                  <textarea
-                    className="form-control"
-                    rows={3}
-                    required
-                    value={newDesc}
-                    onChange={(e) => setNewDesc(e.target.value)}
-                    placeholder="What happened, and what needs attention?"
-                  />
-                </div>
-              </div>
-
-              <div
-                style={{
-                  padding: "16px 28px",
-                  borderTop: "1px solid #E3E8EF",
-                  display: "flex",
-                  justifyContent: "flex-end",
-                  gap: "12px",
-                  background: "#FAFBFC",
-                }}
-              >
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => setShowNewModal(false)}
-                >
-                  Cancel
-                </button>
-                <button type="submit" className="btn btn-primary btn-sm">
-                  Create complaint
-                </button>
-              </div>
-            </form>
-          </div>
+      {lightbox && (
+        <div className="lightbox-backdrop" onClick={() => setLightbox(null)}>
+          <img src={lightbox} alt="Evidence preview" />
         </div>
       )}
     </div>

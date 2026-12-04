@@ -1,18 +1,25 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  ComplaintStatus,
+  COMPLAINT_STATUS_OPTIONS,
   FlashBanner,
   Footer,
   formatLongDate,
   formatShortDate,
   formatTicketId,
+  getStatusLabel,
   StatusBadge,
   useCampusCare,
+  type ComplaintStatus,
 } from "@/store";
+import { getPortalPathForRole } from "@/lib/auth/roles";
+import { validateEvidenceFile } from "@/lib/supabase/campuscare";
+import {
+  ComplaintUpdatesList,
+  EvidenceGallery,
+} from "@/components/ComplaintDetailsShared";
 
 type StaffView = "overview" | "assigned" | "detail" | "feedback" | "profile";
 type FilterOpt = "all" | ComplaintStatus;
@@ -21,10 +28,9 @@ export default function StaffPortalPage() {
   const router = useRouter();
   const {
     isReady,
+    dataLoading,
     currentUser,
-    staffAccounts,
     allComplaints,
-    switchAccount,
     updateProfile,
     updatePassword,
     staffUpdateComplaint,
@@ -38,7 +44,8 @@ export default function StaffPortalPage() {
   const [statusFilter, setStatusFilter] = useState<FilterOpt>("all");
   const [query, setQuery] = useState("");
 
-  const [resStatus, setResStatus] = useState<ComplaintStatus>("In Progress");
+  const resFileRef = useRef<HTMLInputElement | null>(null);
+  const [resStatus, setResStatus] = useState<ComplaintStatus>("in_progress");
   const [note, setNote] = useState("");
   const [resFile, setResFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
@@ -47,25 +54,37 @@ export default function StaffPortalPage() {
   const [sName, setSName] = useState("");
   const [sTitle, setSTitle] = useState("");
   const [sDept, setSDept] = useState("");
+  const [savingProfile, setSavingProfile] = useState(false);
   const [newPass, setNewPass] = useState("");
   const [confirmPass, setConfirmPass] = useState("");
+  const [savingPass, setSavingPass] = useState(false);
 
   const activeStaff =
-    currentUser?.roleID === 2 ? currentUser : staffAccounts[0] ?? currentUser;
+    currentUser?.roleName === "staff" ? currentUser : null;
 
   useEffect(() => {
-    if (isReady && !currentUser) router.replace("/login");
+    if (!isReady) return;
+    if (!currentUser) {
+      router.replace("/login");
+      return;
+    }
+    if (currentUser.roleName !== "staff") {
+      router.replace(getPortalPathForRole(currentUser.roleName));
+    }
   }, [isReady, currentUser, router]);
 
   useEffect(() => {
     if (!activeStaff) return;
     setSName(activeStaff.userName);
-    setSTitle(activeStaff.staffTitle ?? "Staff Member");
-    setSDept(activeStaff.department ?? "Facilities");
+    setSTitle(activeStaff.staffTitle ?? "");
+    setSDept(activeStaff.department ?? "");
   }, [activeStaff]);
 
   const staffComplaints = useMemo(
-    () => allComplaints.filter((c) => c.staffID === activeStaff?.userID),
+    () =>
+      activeStaff
+        ? allComplaints.filter((c) => c.staffID === activeStaff.id)
+        : [],
     [allComplaints, activeStaff]
   );
 
@@ -74,25 +93,25 @@ export default function StaffPortalPage() {
   useEffect(() => {
     if (!selected) return;
     setResStatus(
-      ["Pending", "Verified"].includes(selected.complaintStatus)
-        ? "In Progress"
+      selected.complaintStatus === "pending"
+        ? "in_progress"
         : selected.complaintStatus
     );
-    setNote(selected.staffProgressNote ?? "");
+    setNote("");
   }, [selected]);
 
-  const readyC = staffComplaints.filter((c) =>
-    ["Pending", "Verified"].includes(c.complaintStatus)
+  const readyC = staffComplaints.filter(
+    (c) => c.complaintStatus === "pending"
   ).length;
   const progressC = staffComplaints.filter(
-    (c) => c.complaintStatus === "In Progress"
+    (c) => c.complaintStatus === "in_progress"
   ).length;
   const resolvedC = staffComplaints.filter(
-    (c) => c.complaintStatus === "Resolved"
+    (c) => c.complaintStatus === "resolved"
   ).length;
 
   const feedbackList = staffComplaints.filter(
-    (c) => c.complaintStatus === "Resolved" && Boolean(c.feedback)
+    (c) => c.complaintStatus === "resolved" && Boolean(c.feedback)
   );
   const avgRating = feedbackList.length
     ? (
@@ -114,7 +133,7 @@ export default function StaffPortalPage() {
         c.complaintTitle,
         c.complaintDescription,
         c.complaintLocation,
-        c.studentName,
+        c.complaintCategory,
       ]
         .join(" ")
         .toLowerCase()
@@ -126,6 +145,7 @@ export default function StaffPortalPage() {
     if (id !== undefined) {
       setSelectedId(id);
       setResFile(null);
+      if (resFileRef.current) resFileRef.current.value = "";
     }
     setView(next);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -137,7 +157,7 @@ export default function StaffPortalPage() {
     );
   }
 
-  const firstName = activeStaff.userName.split(" ")[0];
+  const firstName = activeStaff.userName.split(" ")[0] || "Staff";
   const initial = firstName.charAt(0).toUpperCase();
 
   return (
@@ -159,25 +179,22 @@ export default function StaffPortalPage() {
                 stroke="currentColor"
                 strokeWidth="2"
               >
-                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+                <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
               </svg>
             </div>
             <div className="brand-text" style={{ textAlign: "left" }}>
               <span className="brand-title">CampusCare</span>
-              <span className="brand-subtitle">Staff Portal</span>
+              <span className="brand-subtitle">Staff Operations</span>
             </div>
           </button>
 
-          <nav>
+          <nav aria-label="Staff navigation">
             <ul className="nav-links">
               {(
                 [
                   { id: "overview", label: "Overview" },
-                  {
-                    id: "assigned",
-                    label: `Assigned (${staffComplaints.length})`,
-                  },
-                  { id: "feedback", label: "Feedback" },
+                  { id: "assigned", label: "Assigned Queue" },
+                  { id: "feedback", label: "Student Feedback" },
                 ] as const
               ).map((nav) => (
                 <li key={nav.id}>
@@ -210,9 +227,10 @@ export default function StaffPortalPage() {
             </button>
             <button
               type="button"
-              onClick={() => {
-                logout();
-                router.push("/login");
+              onClick={async () => {
+                await logout();
+                router.replace("/login");
+                router.refresh();
               }}
               className="btn btn-outline btn-sm"
             >
@@ -231,7 +249,7 @@ export default function StaffPortalPage() {
             <section className="hero-card">
               <div style={{ maxWidth: "660px", position: "relative", zIndex: 2 }}>
                 <div className="hero-tag">
-                  Staff Operations · {activeStaff.department ?? "General"}
+                  Staff Operations · {activeStaff.department || "General"}
                 </div>
                 <h1 className="hero-title">Welcome, {activeStaff.userName}</h1>
                 <p className="hero-desc">
@@ -277,7 +295,9 @@ export default function StaffPortalPage() {
                   <span>Assigned Workload Overview</span>
                   <span className="live-pill">
                     <span className="live-pill-dot" />
-                    {activeStaff.staffTitle ?? "STAFF"}
+                    {dataLoading
+                      ? "SYNCING..."
+                      : activeStaff.staffTitle || "STAFF"}
                   </span>
                 </div>
                 <div className="activity-stats-grid">
@@ -287,7 +307,7 @@ export default function StaffPortalPage() {
                       label: "Assigned Total",
                       color: "var(--color-midnight)",
                     },
-                    { n: readyC, label: "Ready to Start", color: "#3b82f6" },
+                    { n: readyC, label: "Pending Start", color: "#d97706" },
                     { n: progressC, label: "In Progress", color: "#0284c7" },
                     { n: resolvedC, label: "Resolved", color: "#16a34a" },
                   ].map((s) => (
@@ -324,7 +344,11 @@ export default function StaffPortalPage() {
                   </button>
                 </div>
 
-                {staffComplaints.length === 0 ? (
+                {dataLoading && staffComplaints.length === 0 ? (
+                  <div className="modern-card" style={{ textAlign: "center" }}>
+                    Loading assigned complaints...
+                  </div>
+                ) : staffComplaints.length === 0 ? (
                   <div className="modern-card" style={{ textAlign: "center" }}>
                     No complaints assigned to {activeStaff.userName}.
                   </div>
@@ -371,53 +395,26 @@ export default function StaffPortalPage() {
                 <h3 style={{ fontFamily: "var(--font-serif)", marginBottom: "14px" }}>
                   Staff Summary
                 </h3>
-                <div style={{ display: "grid", gap: "10px", fontSize: "13px", marginBottom: "18px" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between" }}>
-                    <span style={{ color: "var(--color-slate)" }}>Department</span>
-                    <strong>{activeStaff.department}</strong>
+                <div style={{ display: "grid", gap: "10px", fontSize: "13px" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: "8px" }}>
+                    <span style={{ color: "var(--color-slate)" }}>Account</span>
+                    <strong>{activeStaff.userEmail}</strong>
                   </div>
-                  <div style={{ display: "flex", justifyContent: "space-between" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: "8px" }}>
+                    <span style={{ color: "var(--color-slate)" }}>Title</span>
+                    <strong>{activeStaff.staffTitle || "Staff Member"}</strong>
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: "8px" }}>
+                    <span style={{ color: "var(--color-slate)" }}>Department</span>
+                    <strong>{activeStaff.department || "Campus Operations"}</strong>
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: "8px" }}>
                     <span style={{ color: "var(--color-slate)" }}>Rating</span>
                     <strong style={{ color: "#d97706" }}>
                       ★ {avgRating} ({feedbackList.length})
                     </strong>
                   </div>
                 </div>
-
-                <span className="eyebrow-label">Switch Staff Account</span>
-                {staffAccounts.map((st) => {
-                  const act = st.userID === activeStaff.userID;
-                  return (
-                    <div
-                      key={st.userID}
-                      className={`account-switch-item ${act ? "active" : ""}`}
-                      style={{ padding: "10px 12px" }}
-                    >
-                      <div>
-                        <div style={{ fontSize: "13px", fontWeight: 700 }}>
-                          {st.userName}
-                        </div>
-                        <div style={{ fontSize: "11px", color: "var(--color-slate)" }}>
-                          {st.department}
-                        </div>
-                      </div>
-                      {act ? (
-                        <span className="status-badge badge-resolved">
-                          Active
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => switchAccount(st.userID)}
-                          className="btn btn-secondary btn-sm"
-                          style={{ padding: "3px 10px", fontSize: "11px" }}
-                        >
-                          Switch
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
               </aside>
             </div>
           </div>
@@ -433,25 +430,27 @@ export default function StaffPortalPage() {
                   Tasks assigned to {activeStaff.userName}
                 </p>
               </div>
-              <Link href="/admin" className="btn btn-outline btn-sm">
-                Open Admin Desk ↗
-              </Link>
             </div>
 
             <div className="toolbar-box">
               <div className="filter-tabs">
-                {(["all", "Verified", "In Progress", "Resolved"] as const).map(
-                  (st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      onClick={() => setStatusFilter(st)}
-                      className={`filter-btn ${statusFilter === st ? "active" : ""}`}
-                    >
-                      {st === "all" ? `All (${staffComplaints.length})` : st}
-                    </button>
-                  )
-                )}
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter("all")}
+                  className={`filter-btn ${statusFilter === "all" ? "active" : ""}`}
+                >
+                  All ({staffComplaints.length})
+                </button>
+                {COMPLAINT_STATUS_OPTIONS.map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setStatusFilter(st)}
+                    className={`filter-btn ${statusFilter === st ? "active" : ""}`}
+                  >
+                    {getStatusLabel(st)}
+                  </button>
+                ))}
               </div>
               <input
                 type="search"
@@ -463,7 +462,11 @@ export default function StaffPortalPage() {
               />
             </div>
 
-            {filtered.length === 0 ? (
+            {dataLoading && staffComplaints.length === 0 ? (
+              <div className="modern-card" style={{ textAlign: "center" }}>
+                Loading assigned complaints...
+              </div>
+            ) : filtered.length === 0 ? (
               <div className="modern-card" style={{ textAlign: "center" }}>
                 No assigned complaints match your filter.
               </div>
@@ -479,7 +482,7 @@ export default function StaffPortalPage() {
                         <StatusBadge status={item.complaintStatus} />
                       </div>
                       <span className="eyebrow-label">
-                        {item.complaintCategory} · {item.studentName}
+                        {item.complaintCategory} · {item.complaintLocation}
                       </span>
                       <h3 className="complaint-card-title">
                         {item.complaintTitle}
@@ -506,6 +509,24 @@ export default function StaffPortalPage() {
         )}
 
         {/* DETAIL & RESOLVE */}
+        {view === "detail" && !selected && (
+          <div className="container" style={{ maxWidth: "840px" }}>
+            <div className="modern-card" style={{ textAlign: "center" }}>
+              <h3>Assigned Complaint Not Found</h3>
+              <p style={{ color: "var(--color-slate)", margin: "8px 0 18px" }}>
+                This complaint is no longer assigned to you or could not be loaded.
+              </p>
+              <button
+                type="button"
+                onClick={() => goTo("assigned")}
+                className="btn btn-primary btn-sm"
+              >
+                Back to Assigned Queue
+              </button>
+            </div>
+          </div>
+        )}
+
         {view === "detail" && selected && (
           <div className="container" style={{ maxWidth: "960px" }}>
             <button
@@ -528,6 +549,16 @@ export default function StaffPortalPage() {
                 <div>
                   <span className="complaint-id">
                     {formatTicketId(selected.complaintID)}
+                  </span>{" "}
+                  <span
+                    style={{
+                      fontSize: "12px",
+                      fontWeight: 700,
+                      color: "var(--color-slate)",
+                      marginLeft: "8px",
+                    }}
+                  >
+                    {selected.complaintCategory}
                   </span>
                   <h1
                     style={{
@@ -539,8 +570,7 @@ export default function StaffPortalPage() {
                     {selected.complaintTitle}
                   </h1>
                   <p style={{ fontSize: "13px", color: "var(--color-slate)" }}>
-                    {selected.studentName} ({selected.studentNim ?? "-"}) ·{" "}
-                    {selected.complaintLocation} ·{" "}
+                    {selected.studentName} · {selected.complaintLocation} ·{" "}
                     {formatLongDate(selected.complaintDate)}
                   </p>
                 </div>
@@ -559,53 +589,86 @@ export default function StaffPortalPage() {
                 <form
                   onSubmit={async (e) => {
                     e.preventDefault();
+                    if (saving) return;
+                    if (resFile) {
+                      const check = validateEvidenceFile(resFile);
+                      if (!check.ok) {
+                        setFlash({ type: "danger", text: check.error });
+                        return;
+                      }
+                    }
+
                     setSaving(true);
-                    await staffUpdateComplaint({
+                    const res = await staffUpdateComplaint({
                       complaintID: selected.complaintID,
                       complaintStatus: resStatus,
                       progressNote: note,
                       resolutionFile: resFile,
                     });
-                    setResFile(null);
                     setSaving(false);
+
+                    if (res.ok) {
+                      setNote("");
+                      setResFile(null);
+                      if (resFileRef.current) resFileRef.current.value = "";
+                    }
                   }}
                 >
                   <div className="form-group">
-                    <label className="form-label">Status</label>
+                    <label className="form-label" htmlFor="staff-status">
+                      Status
+                    </label>
                     <select
+                      id="staff-status"
                       className="form-select"
                       value={resStatus}
                       onChange={(e) =>
                         setResStatus(e.target.value as ComplaintStatus)
                       }
                     >
-                      <option value="In Progress">In Progress</option>
-                      <option value="Resolved">
-                        Resolved (Mark Complete)
-                      </option>
+                      {COMPLAINT_STATUS_OPTIONS.map((st) => (
+                        <option key={st} value={st}>
+                          {getStatusLabel(st)}
+                        </option>
+                      ))}
                     </select>
                   </div>
                   <div className="form-group">
-                    <label className="form-label">Progress Note</label>
+                    <label className="form-label" htmlFor="staff-note">
+                      Progress Note (Optional when changing status)
+                    </label>
                     <textarea
+                      id="staff-note"
                       className="form-control"
                       rows={4}
+                      placeholder="Describe inspection findings, repairs completed, or next steps..."
                       value={note}
                       onChange={(e) => setNote(e.target.value)}
-                      required
                     />
                   </div>
                   <div className="form-group">
-                    <label className="form-label">
-                      Resolution Proof (Optional)
+                    <label className="form-label" htmlFor="staff-res-file">
+                      Resolution Proof (Optional · PNG, JPG, WEBP, PDF up to 10MB)
                     </label>
                     <input
+                      ref={resFileRef}
+                      id="staff-res-file"
                       type="file"
-                      accept="image/png, image/jpeg, image/webp"
+                      accept="image/png, image/jpeg, image/webp, application/pdf"
                       className="form-control"
-                      onChange={(e) =>
-                        setResFile(e.target.files?.[0] ?? null)
-                      }
+                      onChange={(e) => {
+                        const f = e.target.files?.[0] ?? null;
+                        if (f) {
+                          const check = validateEvidenceFile(f);
+                          if (!check.ok) {
+                            setFlash({ type: "danger", text: check.error });
+                            e.target.value = "";
+                            setResFile(null);
+                            return;
+                          }
+                        }
+                        setResFile(f);
+                      }}
                     />
                   </div>
                   <button
@@ -614,43 +677,33 @@ export default function StaffPortalPage() {
                     className="btn-pill-arrow btn-primary"
                   >
                     <span>
-                      {saving ? "Saving..." : "Save Progress / Resolve"}
+                      {saving ? "Saving..." : "Save Progress / Update"}
                     </span>
                     <span className="arrow-circle">→</span>
                   </button>
                 </form>
+
+                <h4
+                  style={{
+                    fontFamily: "var(--font-serif)",
+                    marginTop: "24px",
+                    marginBottom: "6px",
+                  }}
+                >
+                  Status &amp; Progress History
+                </h4>
+                <ComplaintUpdatesList updates={selected.updates} />
               </div>
 
               <div className="modern-card">
                 <h3 style={{ fontFamily: "var(--font-serif)", marginBottom: "12px" }}>
                   Evidence Gallery
                 </h3>
-                {!selected.evidences?.length ? (
-                  <p style={{ fontSize: "13px", color: "var(--color-slate)" }}>
-                    No attachments uploaded.
-                  </p>
-                ) : (
-                  selected.evidences.map((ev) => (
-                    <div key={ev.evidenceID} className="evidence-card">
-                      <img
-                        src={ev.evidencePath}
-                        alt={ev.evidenceName}
-                        style={{ cursor: "zoom-in" }}
-                        onClick={() => setLightbox(ev.evidencePath)}
-                      />
-                      <div className="evidence-meta">
-                        <span>{ev.evidenceName}</span>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => setLightbox(ev.evidencePath)}
-                        >
-                          Preview
-                        </button>
-                      </div>
-                    </div>
-                  ))
-                )}
+                <EvidenceGallery
+                  evidences={selected.evidences}
+                  onPreviewImage={(url) => setLightbox(url)}
+                  emptyText="No attachments uploaded."
+                />
               </div>
             </div>
           </div>
@@ -696,7 +749,9 @@ export default function StaffPortalPage() {
                         {c.complaintTitle}
                       </h3>
                       <p>
-                        &ldquo;{c.feedback!.feedbackComment}&rdquo; —{" "}
+                        {c.feedback!.feedbackComment
+                          ? `“${c.feedback!.feedbackComment}” — `
+                          : ""}
                         <strong>{c.studentName}</strong>
                       </p>
                     </div>
@@ -729,32 +784,11 @@ export default function StaffPortalPage() {
                 <div className="profile-card" style={{ marginBottom: "24px" }}>
                   <div className="profile-avatar-large">{initial}</div>
                   <h2 className="profile-name">{activeStaff.userName}</h2>
-                  <div className="profile-nim">{activeStaff.staffTitle}</div>
-                  <span className="status-badge badge-verified">
-                    <span className="status-dot" /> {activeStaff.department}
+                  <div className="profile-nim">{activeStaff.userEmail}</div>
+                  <span className="status-badge badge-in-progress">
+                    <span className="status-dot" />{" "}
+                    {activeStaff.department || "Campus Operations"}
                   </span>
-                </div>
-
-                <div className="modern-card" style={{ padding: "24px" }}>
-                  <h3 style={{ fontFamily: "var(--font-serif)", marginBottom: "12px" }}>
-                    Switch Portal
-                  </h3>
-                  <div style={{ display: "flex", gap: "8px" }}>
-                    <Link
-                      href="/student"
-                      className="btn btn-secondary btn-sm"
-                      style={{ flex: 1 }}
-                    >
-                      Student Portal ↗
-                    </Link>
-                    <Link
-                      href="/admin"
-                      className="btn btn-primary btn-sm"
-                      style={{ flex: 1 }}
-                    >
-                      Admin Portal ↗
-                    </Link>
-                  </div>
                 </div>
               </div>
 
@@ -766,13 +800,14 @@ export default function StaffPortalPage() {
                   <form
                     onSubmit={async (e) => {
                       e.preventDefault();
+                      if (savingProfile) return;
+                      setSavingProfile(true);
                       await updateProfile({
                         userName: sName,
                         staffTitle: sTitle,
                         department: sDept,
-                        faculty: activeStaff.faculty ?? "Campus Operations",
-                        studyProgram: sDept,
                       });
+                      setSavingProfile(false);
                     }}
                   >
                     <div className="form-group">
@@ -791,7 +826,7 @@ export default function StaffPortalPage() {
                           className="form-control"
                           value={sTitle}
                           onChange={(e) => setSTitle(e.target.value)}
-                          required
+                          placeholder="e.g. Facilities Maintenance"
                         />
                       </div>
                       <div className="form-group">
@@ -800,12 +835,16 @@ export default function StaffPortalPage() {
                           className="form-control"
                           value={sDept}
                           onChange={(e) => setSDept(e.target.value)}
-                          required
+                          placeholder="e.g. Facilities"
                         />
                       </div>
                     </div>
-                    <button type="submit" className="btn btn-primary btn-sm">
-                      Save Staff Profile
+                    <button
+                      type="submit"
+                      disabled={savingProfile}
+                      className="btn btn-primary btn-sm"
+                    >
+                      {savingProfile ? "Saving..." : "Save Staff Profile"}
                     </button>
                   </form>
                 </div>
@@ -817,6 +856,7 @@ export default function StaffPortalPage() {
                   <form
                     onSubmit={async (e) => {
                       e.preventDefault();
+                      if (savingPass) return;
                       if (newPass.length < 6 || newPass !== confirmPass) {
                         setFlash({
                           type: "danger",
@@ -824,7 +864,10 @@ export default function StaffPortalPage() {
                         });
                         return;
                       }
-                      if (await updatePassword(newPass)) {
+                      setSavingPass(true);
+                      const ok = await updatePassword(newPass);
+                      setSavingPass(false);
+                      if (ok) {
                         setNewPass("");
                         setConfirmPass("");
                       }
@@ -852,8 +895,12 @@ export default function StaffPortalPage() {
                         />
                       </div>
                     </div>
-                    <button type="submit" className="btn btn-secondary btn-sm">
-                      Update Password
+                    <button
+                      type="submit"
+                      disabled={savingPass}
+                      className="btn btn-secondary btn-sm"
+                    >
+                      {savingPass ? "Updating..." : "Update Password"}
                     </button>
                   </form>
                 </div>

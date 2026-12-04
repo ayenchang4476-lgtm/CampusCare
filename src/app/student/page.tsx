@@ -1,19 +1,25 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  COMPLAINT_CATEGORIES,
-  ComplaintStatus,
+  COMPLAINT_STATUS_OPTIONS,
   FlashBanner,
   Footer,
   formatLongDate,
   formatShortDate,
   formatTicketId,
+  getStatusLabel,
   StatusBadge,
   useCampusCare,
+  type ComplaintStatus,
 } from "@/store";
+import { getPortalPathForRole } from "@/lib/auth/roles";
+import { validateEvidenceFile } from "@/lib/supabase/campuscare";
+import {
+  ComplaintUpdatesList,
+  EvidenceGallery,
+} from "@/components/ComplaintDetailsShared";
 
 type StudentView = "home" | "create" | "history" | "detail" | "profile";
 type FilterOption = "all" | ComplaintStatus;
@@ -30,15 +36,15 @@ export default function StudentPortalPage() {
   const router = useRouter();
   const {
     isReady,
+    dataLoading,
     currentUser,
-    studentAccounts,
+    activeCategories,
+    activeLocations,
     complaints,
     logout,
-    switchAccount,
     updateProfile,
     updatePassword,
     submitComplaint,
-    simulateStatus,
     submitFeedback,
     getComplaintById,
     setFlash,
@@ -49,14 +55,15 @@ export default function StudentPortalPage() {
 
   // Create form
   const fileRef = useRef<HTMLInputElement | null>(null);
-  const [category, setCategory] = useState<string>(COMPLAINT_CATEGORIES[0]);
-  const [location, setLocation] = useState("");
+  const [categoryId, setCategoryId] = useState<string>("");
+  const [locationId, setLocationId] = useState<string>("");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [lightbox, setLightbox] = useState<string | null>(null);
 
   // History
   const [statusFilter, setStatusFilter] = useState<FilterOption>("all");
@@ -66,36 +73,58 @@ export default function StudentPortalPage() {
   const [rating, setRating] = useState(5);
   const [hoverRating, setHoverRating] = useState(0);
   const [comment, setComment] = useState("");
+  const [submittingFeedback, setSubmittingFeedback] = useState(false);
 
   // Profile
   const [pName, setPName] = useState("");
   const [pNim, setPNim] = useState("");
   const [pFaculty, setPFaculty] = useState("");
   const [pProgram, setPProgram] = useState("");
+  const [savingProfile, setSavingProfile] = useState(false);
   const [newPass, setNewPass] = useState("");
   const [confirmPass, setConfirmPass] = useState("");
+  const [savingPass, setSavingPass] = useState(false);
 
   useEffect(() => {
-    if (isReady && !currentUser) router.replace("/login");
+    if (!isReady) return;
+    if (!currentUser) {
+      router.replace("/login");
+      return;
+    }
+    if (currentUser.roleName !== "student") {
+      router.replace(getPortalPathForRole(currentUser.roleName));
+    }
   }, [isReady, currentUser, router]);
 
   useEffect(() => {
     if (!currentUser) return;
     setPName(currentUser.userName);
     setPNim(currentUser.studentNim ?? "");
-    setPFaculty(currentUser.faculty ?? "Information Technology & Science");
-    setPProgram(currentUser.studyProgram ?? "Information Systems");
+    setPFaculty(currentUser.faculty ?? "");
+    setPProgram(currentUser.studyProgram ?? "");
   }, [currentUser]);
+
+  useEffect(() => {
+    if (!categoryId && activeCategories.length > 0) {
+      setCategoryId(String(activeCategories[0].category_id));
+    }
+  }, [activeCategories, categoryId]);
+
+  useEffect(() => {
+    if (!locationId && activeLocations.length > 0) {
+      setLocationId(String(activeLocations[0].location_id));
+    }
+  }, [activeLocations, locationId]);
 
   const totalC = complaints.length;
   const pendingC = complaints.filter(
-    (c) => c.complaintStatus === "Pending"
+    (c) => c.complaintStatus === "pending"
   ).length;
-  const activeC = complaints.filter((c) =>
-    ["Verified", "In Progress"].includes(c.complaintStatus)
+  const activeC = complaints.filter(
+    (c) => c.complaintStatus === "in_progress"
   ).length;
   const resolvedC = complaints.filter(
-    (c) => c.complaintStatus === "Resolved"
+    (c) => c.complaintStatus === "resolved"
   ).length;
 
   const filteredHistory = useMemo(() => {
@@ -109,6 +138,7 @@ export default function StudentPortalPage() {
         item.complaintTitle.toLowerCase().includes(q) ||
         item.complaintDescription.toLowerCase().includes(q) ||
         item.complaintCategory.toLowerCase().includes(q) ||
+        item.complaintLocation.toLowerCase().includes(q) ||
         (digits.length > 0 && item.complaintID === Number(digits))
       );
     });
@@ -128,9 +158,16 @@ export default function StudentPortalPage() {
 
   const pickFile = (picked: File | null) => {
     if (!picked) return;
-    if (picked.size > 5 * 1024 * 1024) return alert("Maximum file size is 5MB.");
+    const validation = validateEvidenceFile(picked);
+    if (!validation.ok) {
+      setFlash({ type: "danger", text: validation.error });
+      return;
+    }
+    if (preview) URL.revokeObjectURL(preview);
     setFile(picked);
-    setPreview(picked.type.startsWith("image/") ? URL.createObjectURL(picked) : null);
+    setPreview(
+      picked.type.startsWith("image/") ? URL.createObjectURL(picked) : null
+    );
   };
 
   const clearFile = () => {
@@ -140,7 +177,7 @@ export default function StudentPortalPage() {
     if (fileRef.current) fileRef.current.value = "";
   };
 
-  if (!isReady || !currentUser) {
+  if (!isReady || !currentUser || currentUser.roleName !== "student") {
     return (
       <div className="loading-screen">
         Loading CampusCare Student Portal...
@@ -219,9 +256,10 @@ export default function StudentPortalPage() {
             </button>
             <button
               type="button"
-              onClick={() => {
-                logout();
-                router.push("/login");
+              onClick={async () => {
+                await logout();
+                router.replace("/login");
+                router.refresh();
               }}
               className="btn btn-outline btn-sm"
             >
@@ -288,7 +326,7 @@ export default function StudentPortalPage() {
                   <span>Your Report Activity</span>
                   <span className="live-pill">
                     <span className="live-pill-dot" />
-                    LIVE OVERVIEW
+                    {dataLoading ? "SYNCING..." : "LIVE OVERVIEW"}
                   </span>
                 </div>
                 <div className="activity-stats-grid">
@@ -299,7 +337,7 @@ export default function StudentPortalPage() {
                       color: "var(--color-midnight)",
                     },
                     { n: pendingC, label: "Pending Review", color: "#d97706" },
-                    { n: activeC, label: "Active Work", color: "#0284c7" },
+                    { n: activeC, label: "In Progress", color: "#0284c7" },
                     { n: resolvedC, label: "Resolved", color: "#16a34a" },
                   ].map((s) => (
                     <div key={s.label} className="activity-stat-box">
@@ -374,7 +412,14 @@ export default function StudentPortalPage() {
                 </button>
               </div>
 
-              {complaints.length === 0 ? (
+              {dataLoading && complaints.length === 0 ? (
+                <div
+                  className="modern-card"
+                  style={{ textAlign: "center", padding: "48px 24px" }}
+                >
+                  Loading your complaints from Supabase...
+                </div>
+              ) : complaints.length === 0 ? (
                 <div
                   className="modern-card"
                   style={{ textAlign: "center", padding: "48px 24px" }}
@@ -419,7 +464,7 @@ export default function StudentPortalPage() {
                         <p className="recent-report-desc">
                           {item.complaintDescription}
                         </p>
-                        {item.complaintStatus === "Resolved" &&
+                        {item.complaintStatus === "resolved" &&
                           !item.feedback && (
                             <div className="resolved-pill">
                               <span>⭐ Resolved!</span>
@@ -470,11 +515,11 @@ export default function StudentPortalPage() {
                 {[
                   [
                     "Submit Complaint",
-                    "Fill out the complaint form and select a category.",
+                    "Fill out the complaint form and select a category and location.",
                   ],
                   [
                     "Upload Proof",
-                    "Attach supporting photos or documents for verification.",
+                    "Attach supporting photos or PDF documents for verification.",
                   ],
                   [
                     "Staff Resolution",
@@ -552,56 +597,107 @@ export default function StudentPortalPage() {
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
+                  if (submitting) return;
+                  if (!categoryId || !locationId) {
+                    setFlash({
+                      type: "danger",
+                      text: "Please select both a complaint category and a location.",
+                    });
+                    return;
+                  }
+                  if (!title.trim() || !description.trim()) {
+                    setFlash({
+                      type: "danger",
+                      text: "Please enter a complaint title and description.",
+                    });
+                    return;
+                  }
+
                   setSubmitting(true);
-                  const created = await submitComplaint({
-                    complaintCategory: category,
-                    complaintLocation: location,
+                  const res = await submitComplaint({
+                    categoryId: Number(categoryId),
+                    locationId: Number(locationId),
                     complaintTitle: title,
                     complaintDescription: description,
                     evidenceFile: file,
                   });
                   setSubmitting(false);
-                  if (created) {
+
+                  if (res.ok) {
                     setTitle("");
-                    setLocation("");
                     setDescription("");
                     clearFile();
-                    goTo("history");
+                    if (res.complaintId) {
+                      goTo("detail", res.complaintId);
+                    } else {
+                      goTo("history");
+                    }
                   }
                 }}
               >
                 <div className="form-grid-2">
                   <div className="form-group">
-                    <label className="form-label">Complaint Category</label>
+                    <label className="form-label" htmlFor="cmp-category">
+                      Complaint Category
+                    </label>
                     <select
+                      id="cmp-category"
                       className="form-select"
-                      value={category}
-                      onChange={(e) => setCategory(e.target.value)}
+                      value={categoryId}
+                      onChange={(e) => setCategoryId(e.target.value)}
+                      required
+                      disabled={activeCategories.length === 0}
                     >
-                      {COMPLAINT_CATEGORIES.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
+                      {activeCategories.length === 0 ? (
+                        <option value="">
+                          {dataLoading
+                            ? "Loading categories..."
+                            : "No active categories available"}
                         </option>
-                      ))}
+                      ) : (
+                        activeCategories.map((c) => (
+                          <option key={c.category_id} value={c.category_id}>
+                            {c.category_name}
+                          </option>
+                        ))
+                      )}
                     </select>
                   </div>
                   <div className="form-group">
-                    <label className="form-label">
-                      Building / Room Location
+                    <label className="form-label" htmlFor="cmp-location">
+                      Campus Location
                     </label>
-                    <input
-                      className="form-control"
-                      placeholder="e.g. Science Building - Lab 3"
-                      value={location}
-                      onChange={(e) => setLocation(e.target.value)}
+                    <select
+                      id="cmp-location"
+                      className="form-select"
+                      value={locationId}
+                      onChange={(e) => setLocationId(e.target.value)}
                       required
-                    />
+                      disabled={activeLocations.length === 0}
+                    >
+                      {activeLocations.length === 0 ? (
+                        <option value="">
+                          {dataLoading
+                            ? "Loading locations..."
+                            : "No active locations available"}
+                        </option>
+                      ) : (
+                        activeLocations.map((l) => (
+                          <option key={l.location_id} value={l.location_id}>
+                            {l.location_name}
+                          </option>
+                        ))
+                      )}
+                    </select>
                   </div>
                 </div>
 
                 <div className="form-group">
-                  <label className="form-label">Complaint Title</label>
+                  <label className="form-label" htmlFor="cmp-title">
+                    Complaint Title
+                  </label>
                   <input
+                    id="cmp-title"
                     className="form-control"
                     placeholder="Brief summary of the issue"
                     value={title}
@@ -611,10 +707,11 @@ export default function StudentPortalPage() {
                 </div>
 
                 <div className="form-group">
-                  <label className="form-label">
+                  <label className="form-label" htmlFor="cmp-desc">
                     Full Description &amp; Details
                   </label>
                   <textarea
+                    id="cmp-desc"
                     className="form-control"
                     rows={4}
                     placeholder="Describe the issue and impact..."
@@ -648,8 +745,8 @@ export default function StudentPortalPage() {
                       onChange={(e) => pickFile(e.target.files?.[0] ?? null)}
                     />
                     <div className="upload-text">
-                      <h4>Click to choose a photo or drag &amp; drop here</h4>
-                      <p>PNG, JPG, WEBP, or PDF (Max 5MB)</p>
+                      <h4>Click to choose a file or drag &amp; drop here</h4>
+                      <p>PNG, JPG, WEBP, or PDF (Max 10MB)</p>
                     </div>
                   </div>
                   {file && (
@@ -697,7 +794,11 @@ export default function StudentPortalPage() {
                   </button>
                   <button
                     type="submit"
-                    disabled={submitting}
+                    disabled={
+                      submitting ||
+                      activeCategories.length === 0 ||
+                      activeLocations.length === 0
+                    }
                     className="btn-pill-arrow btn-primary btn-lg"
                   >
                     <span>
@@ -733,29 +834,39 @@ export default function StudentPortalPage() {
 
             <div className="toolbar-box">
               <div className="filter-tabs">
-                {(
-                  ["all", "Pending", "Verified", "In Progress", "Resolved"] as const
-                ).map((st) => (
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter("all")}
+                  className={`filter-btn ${statusFilter === "all" ? "active" : ""}`}
+                >
+                  All ({totalC})
+                </button>
+                {COMPLAINT_STATUS_OPTIONS.map((st) => (
                   <button
                     key={st}
                     type="button"
                     onClick={() => setStatusFilter(st)}
                     className={`filter-btn ${statusFilter === st ? "active" : ""}`}
                   >
-                    {st === "all" ? `All (${totalC})` : st}
+                    {getStatusLabel(st)}
                   </button>
                 ))}
               </div>
               <input
+                type="search"
                 className="form-control"
                 style={{ maxWidth: "320px", padding: "10px 16px" }}
-                placeholder="Search title or #ID..."
+                placeholder="Search title, location, or #ID..."
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
             </div>
 
-            {filteredHistory.length === 0 ? (
+            {dataLoading && complaints.length === 0 ? (
+              <div className="modern-card" style={{ textAlign: "center" }}>
+                Loading your complaint history...
+              </div>
+            ) : filteredHistory.length === 0 ? (
               <div className="modern-card" style={{ textAlign: "center" }}>
                 <h3>No Complaints Found</h3>
                 <p style={{ color: "var(--color-slate)", marginTop: "6px" }}>
@@ -774,7 +885,7 @@ export default function StudentPortalPage() {
                         <StatusBadge status={item.complaintStatus} />
                       </div>
                       <span className="eyebrow-label">
-                        {item.complaintCategory}
+                        {item.complaintCategory} · {item.complaintLocation}
                       </span>
                       <h3 className="complaint-card-title">
                         {item.complaintTitle}
@@ -801,6 +912,24 @@ export default function StudentPortalPage() {
         )}
 
         {/* DETAIL & FEEDBACK */}
+        {view === "detail" && !activeComplaint && (
+          <div className="container" style={{ maxWidth: "840px" }}>
+            <div className="modern-card" style={{ textAlign: "center" }}>
+              <h3>Complaint Not Found</h3>
+              <p style={{ color: "var(--color-slate)", margin: "8px 0 18px" }}>
+                This complaint is no longer available.
+              </p>
+              <button
+                type="button"
+                onClick={() => goTo("history")}
+                className="btn btn-primary btn-sm"
+              >
+                Back to History
+              </button>
+            </div>
+          </div>
+        )}
+
         {view === "detail" && activeComplaint && (
           <div className="container" style={{ maxWidth: "960px" }}>
             <div
@@ -821,37 +950,6 @@ export default function StudentPortalPage() {
               >
                 ← Back to History
               </button>
-              <div
-                style={{
-                  display: "flex",
-                  gap: "6px",
-                  flexWrap: "wrap",
-                  alignItems: "center",
-                }}
-              >
-                <span style={{ fontSize: "12px", fontWeight: 700 }}>
-                  ⚡ Test Status:
-                </span>
-                {(
-                  ["Pending", "Verified", "In Progress", "Resolved"] as const
-                ).map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() =>
-                      simulateStatus(activeComplaint.complaintID, st)
-                    }
-                    className={`btn btn-sm ${
-                      activeComplaint.complaintStatus === st
-                        ? "btn-primary"
-                        : "btn-secondary"
-                    }`}
-                    style={{ padding: "3px 10px", fontSize: "11px" }}
-                  >
-                    {st}
-                  </button>
-                ))}
-              </div>
             </div>
 
             <div className="modern-card" style={{ marginBottom: "24px" }}>
@@ -898,13 +996,14 @@ export default function StudentPortalPage() {
             {(() => {
               const st = activeComplaint.complaintStatus;
               const pW =
-                st === "Resolved"
+                st === "resolved" || st === "rejected"
                   ? "100%"
-                  : st === "In Progress"
+                  : st === "in_progress"
                   ? "60%"
-                  : st === "Verified"
+                  : activeComplaint.staffID
                   ? "38%"
                   : "15%";
+
               return (
                 <div className="status-tracker-card">
                   <h3 style={{ fontFamily: "var(--font-serif)", fontSize: "20px" }}>
@@ -917,7 +1016,9 @@ export default function StudentPortalPage() {
                     />
                     <div
                       className={`timeline-step ${
-                        st === "Pending" ? "current" : "completed"
+                        st === "pending" && !activeComplaint.staffID
+                          ? "current"
+                          : "completed"
                       }`}
                     >
                       <div className="step-node">✓</div>
@@ -928,15 +1029,15 @@ export default function StudentPortalPage() {
                     </div>
                     <div
                       className={`timeline-step ${
-                        st === "Resolved"
+                        st === "resolved" || st === "rejected"
                           ? "completed"
-                          : st === "Pending"
-                          ? ""
-                          : "current"
+                          : st === "in_progress" || activeComplaint.staffID
+                          ? "current"
+                          : ""
                       }`}
                     >
                       <div className="step-node">
-                        {st === "Resolved" ? "✓" : "2"}
+                        {st === "resolved" || st === "rejected" ? "✓" : "2"}
                       </div>
                       <div className="step-title">Handled by Staff</div>
                       <div className="step-desc">
@@ -945,16 +1046,22 @@ export default function StudentPortalPage() {
                     </div>
                     <div
                       className={`timeline-step ${
-                        st === "Resolved" ? "completed" : ""
+                        st === "resolved" || st === "rejected"
+                          ? "completed"
+                          : ""
                       }`}
                     >
                       <div className="step-node">
-                        {st === "Resolved" ? "✓" : "3"}
+                        {st === "resolved" ? "✓" : st === "rejected" ? "✕" : "3"}
                       </div>
-                      <div className="step-title">Resolved</div>
+                      <div className="step-title">
+                        {st === "rejected" ? "Rejected" : "Resolved"}
+                      </div>
                       <div className="step-desc">
                         {activeComplaint.resolvedDate
                           ? formatShortDate(activeComplaint.resolvedDate)
+                          : st === "rejected"
+                          ? "Closed"
                           : "In Queue"}
                       </div>
                     </div>
@@ -971,53 +1078,39 @@ export default function StudentPortalPage() {
                 <p style={{ marginBottom: "20px", lineHeight: 1.65 }}>
                   {activeComplaint.complaintDescription}
                 </p>
-                <div className="reporter-box" style={{ marginBottom: 0 }}>
+                <div className="reporter-box">
                   <div>
                     <span className="eyebrow-label">Assigned Staff</span>
                     <strong>
                       {activeComplaint.staffName ?? "Pending assignment"}
                     </strong>
-                    {activeComplaint.staffProgressNote && (
-                      <p style={{ fontSize: "13px", marginTop: "6px" }}>
-                        <strong>Update:</strong>{" "}
-                        {activeComplaint.staffProgressNote}
-                      </p>
-                    )}
                   </div>
                 </div>
+
+                <h4
+                  style={{
+                    fontFamily: "var(--font-serif)",
+                    marginTop: "18px",
+                    marginBottom: "6px",
+                  }}
+                >
+                  Progress &amp; Status History
+                </h4>
+                <ComplaintUpdatesList updates={activeComplaint.updates} />
               </div>
 
               <div className="modern-card">
                 <h3 style={{ fontFamily: "var(--font-serif)", marginBottom: "12px" }}>
                   Evidence Attachments
                 </h3>
-                {!activeComplaint.evidences?.length ? (
-                  <p style={{ fontSize: "13px", color: "var(--color-slate)" }}>
-                    No evidence attached.
-                  </p>
-                ) : (
-                  activeComplaint.evidences.map((ev) => (
-                    <div key={ev.evidenceID} className="evidence-card">
-                      <img src={ev.evidencePath} alt={ev.evidenceName} />
-                      <div className="evidence-meta">
-                        <span>{ev.evidenceName}</span>
-                        <a
-                          href={ev.evidencePath}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="btn btn-secondary btn-sm"
-                          style={{ padding: "4px 10px", fontSize: "11px" }}
-                        >
-                          Open →
-                        </a>
-                      </div>
-                    </div>
-                  ))
-                )}
+                <EvidenceGallery
+                  evidences={activeComplaint.evidences}
+                  onPreviewImage={(url) => setLightbox(url)}
+                />
               </div>
             </div>
 
-            {activeComplaint.complaintStatus === "Resolved" && (
+            {activeComplaint.complaintStatus === "resolved" && (
               <div className="modern-card" style={{ border: "2px solid #bbf7d0" }}>
                 <h2 style={{ fontFamily: "var(--font-serif)", marginBottom: "8px" }}>
                   Service Satisfaction Feedback
@@ -1028,9 +1121,11 @@ export default function StudentPortalPage() {
                       {"★".repeat(activeComplaint.feedback.feedbackRating)}
                       {"☆".repeat(5 - activeComplaint.feedback.feedbackRating)}
                     </div>
-                    <p style={{ margin: "10px 0 16px" }}>
-                      &ldquo;{activeComplaint.feedback.feedbackComment}&rdquo;
-                    </p>
+                    {activeComplaint.feedback.feedbackComment && (
+                      <p style={{ margin: "10px 0 16px" }}>
+                        &ldquo;{activeComplaint.feedback.feedbackComment}&rdquo;
+                      </p>
+                    )}
                     <button
                       type="button"
                       onClick={() => goTo("home")}
@@ -1043,11 +1138,15 @@ export default function StudentPortalPage() {
                   <form
                     onSubmit={async (e) => {
                       e.preventDefault();
-                      await submitFeedback(
+                      if (submittingFeedback) return;
+                      setSubmittingFeedback(true);
+                      const res = await submitFeedback(
                         activeComplaint.complaintID,
                         rating,
                         comment
                       );
+                      setSubmittingFeedback(false);
+                      if (res.ok) setComment("");
                     }}
                   >
                     <div className="star-rating-row">
@@ -1081,9 +1180,14 @@ export default function StudentPortalPage() {
                     </div>
                     <button
                       type="submit"
+                      disabled={submittingFeedback}
                       className="btn-pill-arrow btn-primary"
                     >
-                      <span>Submit Feedback</span>
+                      <span>
+                        {submittingFeedback
+                          ? "Submitting..."
+                          : "Submit Feedback"}
+                      </span>
                       <span className="arrow-circle">→</span>
                     </button>
                   </form>
@@ -1093,7 +1197,7 @@ export default function StudentPortalPage() {
           </div>
         )}
 
-        {/* PROFILE & SWITCH ACCOUNT */}
+        {/* PROFILE */}
         {view === "profile" && (
           <div className="container">
             <button
@@ -1109,77 +1213,21 @@ export default function StudentPortalPage() {
                 <div className="profile-card" style={{ marginBottom: "24px" }}>
                   <div className="profile-avatar-large">{initial}</div>
                   <h2 className="profile-name">{currentUser.userName}</h2>
-                  <div className="profile-nim">
-                    Student ID: {currentUser.studentNim ?? "-"}
-                  </div>
+                  <div className="profile-nim">{currentUser.userEmail}</div>
+                  {currentUser.studentNim && (
+                    <div
+                      style={{
+                        fontSize: "13px",
+                        color: "var(--color-slate)",
+                        marginBottom: "10px",
+                      }}
+                    >
+                      NIM: {currentUser.studentNim}
+                    </div>
+                  )}
                   <span className="status-badge badge-resolved">
                     <span className="status-dot" /> Active Student
                   </span>
-                </div>
-
-                <div className="modern-card" style={{ padding: "24px" }}>
-                  <h3 style={{ fontFamily: "var(--font-serif)", marginBottom: "14px" }}>
-                    Switch Account
-                  </h3>
-                  {studentAccounts.map((st) => {
-                    const isAct = st.userID === currentUser.userID;
-                    return (
-                      <div
-                        key={st.userID}
-                        className={`account-switch-item ${isAct ? "active" : ""}`}
-                      >
-                        <div>
-                          <div style={{ fontSize: "13px", fontWeight: 700 }}>
-                            {st.userName}
-                          </div>
-                          <div
-                            style={{
-                              fontSize: "11px",
-                              color: "var(--color-slate)",
-                            }}
-                          >
-                            {st.studentNim}
-                          </div>
-                        </div>
-                        {isAct ? (
-                          <span className="status-badge badge-resolved">
-                            Active
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => switchAccount(st.userID)}
-                            className="btn btn-secondary btn-sm"
-                          >
-                            Switch →
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-
-                  <div
-                    style={{
-                      display: "flex",
-                      gap: "8px",
-                      marginTop: "16px",
-                    }}
-                  >
-                    <Link
-                      href="/staff"
-                      className="btn btn-secondary btn-sm"
-                      style={{ flex: 1 }}
-                    >
-                      Staff Portal ↗
-                    </Link>
-                    <Link
-                      href="/admin"
-                      className="btn btn-primary btn-sm"
-                      style={{ flex: 1 }}
-                    >
-                      Admin Portal ↗
-                    </Link>
-                  </div>
                 </div>
               </div>
 
@@ -1191,11 +1239,11 @@ export default function StudentPortalPage() {
                   <div className="form-grid-2">
                     <div>
                       <span className="eyebrow-label">Faculty</span>
-                      <strong>{pFaculty}</strong>
+                      <strong>{pFaculty || "Not set"}</strong>
                     </div>
                     <div>
                       <span className="eyebrow-label">Study Program</span>
-                      <strong>{pProgram}</strong>
+                      <strong>{pProgram || "Not set"}</strong>
                     </div>
                   </div>
                 </div>
@@ -1207,12 +1255,15 @@ export default function StudentPortalPage() {
                   <form
                     onSubmit={async (e) => {
                       e.preventDefault();
+                      if (savingProfile) return;
+                      setSavingProfile(true);
                       await updateProfile({
                         userName: pName,
                         studentNim: pNim,
                         faculty: pFaculty,
                         studyProgram: pProgram,
                       });
+                      setSavingProfile(false);
                     }}
                   >
                     <div className="form-grid-2">
@@ -1231,7 +1282,7 @@ export default function StudentPortalPage() {
                           className="form-control"
                           value={pNim}
                           onChange={(e) => setPNim(e.target.value)}
-                          required
+                          placeholder="e.g. 2201010199"
                         />
                       </div>
                       <div className="form-group">
@@ -1240,7 +1291,7 @@ export default function StudentPortalPage() {
                           className="form-control"
                           value={pFaculty}
                           onChange={(e) => setPFaculty(e.target.value)}
-                          required
+                          placeholder="e.g. Information Technology & Science"
                         />
                       </div>
                       <div className="form-group">
@@ -1249,12 +1300,16 @@ export default function StudentPortalPage() {
                           className="form-control"
                           value={pProgram}
                           onChange={(e) => setPProgram(e.target.value)}
-                          required
+                          placeholder="e.g. Information Systems"
                         />
                       </div>
                     </div>
-                    <button type="submit" className="btn btn-primary btn-sm">
-                      Save Changes
+                    <button
+                      type="submit"
+                      disabled={savingProfile}
+                      className="btn btn-primary btn-sm"
+                    >
+                      {savingProfile ? "Saving..." : "Save Changes"}
                     </button>
                   </form>
                 </div>
@@ -1266,6 +1321,7 @@ export default function StudentPortalPage() {
                   <form
                     onSubmit={async (e) => {
                       e.preventDefault();
+                      if (savingPass) return;
                       if (newPass.length < 6 || newPass !== confirmPass) {
                         setFlash({
                           type: "danger",
@@ -1273,7 +1329,10 @@ export default function StudentPortalPage() {
                         });
                         return;
                       }
-                      if (await updatePassword(newPass)) {
+                      setSavingPass(true);
+                      const ok = await updatePassword(newPass);
+                      setSavingPass(false);
+                      if (ok) {
                         setNewPass("");
                         setConfirmPass("");
                       }
@@ -1301,8 +1360,12 @@ export default function StudentPortalPage() {
                         />
                       </div>
                     </div>
-                    <button type="submit" className="btn btn-secondary btn-sm">
-                      Update Password
+                    <button
+                      type="submit"
+                      disabled={savingPass}
+                      className="btn btn-secondary btn-sm"
+                    >
+                      {savingPass ? "Updating..." : "Update Password"}
                     </button>
                   </form>
                 </div>
@@ -1311,6 +1374,12 @@ export default function StudentPortalPage() {
           </div>
         )}
       </main>
+
+      {lightbox && (
+        <div className="lightbox-backdrop" onClick={() => setLightbox(null)}>
+          <img src={lightbox} alt="Evidence preview" />
+        </div>
+      )}
 
       <Footer />
     </>

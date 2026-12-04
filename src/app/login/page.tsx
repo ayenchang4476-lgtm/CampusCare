@@ -1,19 +1,29 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useCampusCare } from "@/store";
+import { getPortalPathForRole } from "@/lib/auth/roles";
+
+const QUERY_ERROR_MESSAGES: Record<string, string> = {
+  supabase_not_configured:
+    "Supabase environment variables are not configured. Please check your setup.",
+  profile_missing:
+    "Your account profile was not found in the database. Please sign out and contact CampusCare support.",
+  role_invalid:
+    "Your account does not have a valid CampusCare role assigned. Please contact support.",
+};
 
 export default function AuthPage() {
   const router = useRouter();
-  const { login, loginQuickRole, register, flash, clearFlash } =
+  const { isReady, currentUser, login, register, logout, flash, clearFlash } =
     useCampusCare();
 
   const [mode, setMode] = useState<"signin" | "register">("signin");
 
   // Sign-In state
-  const [email, setEmail] = useState("student@campuscare.ac.id");
-  const [password, setPassword] = useState("student123");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
 
   // Register state
   const [regName, setRegName] = useState("");
@@ -22,23 +32,41 @@ export default function AuthPage() {
   const [regPassword, setRegPassword] = useState("");
 
   const [error, setError] = useState("");
+  const [queryErrorCode, setQueryErrorCode] = useState<string | null>(null);
+  const [confirmationNotice, setConfirmationNotice] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const navigateByRole = (roleID?: number) => {
-    if (roleID === 2) router.push("/staff");
-    else if (roleID === 3) router.push("/admin");
-    else router.push("/student");
-  };
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const err = params.get("error");
+    if (err) {
+      setQueryErrorCode(err);
+      setError(
+        QUERY_ERROR_MESSAGES[err] ?? "Authentication failed. Please sign in."
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isReady && currentUser) {
+      router.replace(getPortalPathForRole(currentUser.roleName));
+    }
+  }, [isReady, currentUser, router]);
 
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
+    setConfirmationNotice("");
     setSubmitting(true);
     const res = await login(email, password);
     setSubmitting(false);
 
     if (res.ok) {
-      navigateByRole(res.roleID);
+      const target =
+        res.redirectPath ?? getPortalPathForRole(res.roleName ?? "student");
+      router.replace(target);
+      router.refresh();
     } else {
       setError(res.error ?? "Sign in failed.");
     }
@@ -47,6 +75,12 @@ export default function AuthPage() {
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
+    setConfirmationNotice("");
+
+    if (!regName.trim()) {
+      setError("Please enter your full name.");
+      return;
+    }
     if (regPassword.length < 6) {
       setError("Password must be at least 6 characters long.");
       return;
@@ -62,22 +96,34 @@ export default function AuthPage() {
     setSubmitting(false);
 
     if (res.ok) {
-      setEmail(regEmail);
-      setPassword(regPassword);
-      setRegName("");
-      setRegNim("");
-      setRegEmail("");
-      setRegPassword("");
-      setMode("signin");
+      if (res.requiresEmailConfirmation) {
+        clearFlash();
+        setConfirmationNotice(
+          res.message ??
+            `Confirmation email sent to ${regEmail.trim()}. Please verify your email address before signing in.`
+        );
+        setEmail(regEmail.trim().toLowerCase());
+        setPassword("");
+        setRegName("");
+        setRegNim("");
+        setRegEmail("");
+        setRegPassword("");
+        setMode("signin");
+      } else {
+        router.replace(res.redirectPath ?? "/student");
+        router.refresh();
+      }
     } else {
       setError(res.error ?? "Registration failed.");
     }
   };
 
-  const handleQuickRole = async (roleID: 1 | 2 | 3) => {
+  const handleClearBrokenSession = async () => {
+    await logout();
+    setQueryErrorCode(null);
     setError("");
-    await loginQuickRole(roleID);
-    navigateByRole(roleID);
+    router.replace("/login");
+    router.refresh();
   };
 
   return (
@@ -152,6 +198,7 @@ export default function AuthPage() {
             onClick={() => {
               setMode("register");
               setError("");
+              setConfirmationNotice("");
             }}
             className={`filter-btn ${mode === "register" ? "active" : ""}`}
             style={{ flex: 1 }}
@@ -181,9 +228,28 @@ export default function AuthPage() {
           </div>
         )}
 
+        {confirmationNotice && (
+          <div className="alert alert-info" style={{ marginBottom: "20px" }}>
+            <span>{confirmationNotice}</span>
+          </div>
+        )}
+
         {error && (
           <div className="alert alert-danger" style={{ marginBottom: "20px" }}>
-            <span>{error}</span>
+            <div style={{ display: "grid", gap: "8px", width: "100%" }}>
+              <span>{error}</span>
+              {(queryErrorCode === "profile_missing" ||
+                queryErrorCode === "role_invalid") && (
+                <button
+                  type="button"
+                  onClick={handleClearBrokenSession}
+                  className="btn btn-secondary btn-sm"
+                  style={{ justifySelf: "start" }}
+                >
+                  Sign out and try another account
+                </button>
+              )}
+            </div>
           </div>
         )}
 
@@ -229,63 +295,6 @@ export default function AuthPage() {
               <span>{submitting ? "Signing In..." : "Sign In Now"}</span>
               <span className="arrow-circle">→</span>
             </button>
-
-            <div
-              style={{
-                marginTop: "20px",
-                padding: "16px",
-                borderRadius: "var(--radius-sm)",
-                background: "rgba(22, 37, 79, 0.04)",
-                border: "1px dashed rgba(102, 125, 157, 0.35)",
-                fontSize: "12.5px",
-              }}
-            >
-              <div style={{ fontWeight: 700, marginBottom: "10px" }}>
-                💡 1-Click Portal Demo Access:
-              </div>
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(3, 1fr)",
-                  gap: "8px",
-                  marginBottom: "10px",
-                }}
-              >
-                <button
-                  type="button"
-                  onClick={() => handleQuickRole(1)}
-                  className="btn btn-secondary btn-sm"
-                  style={{ padding: "6px 8px", fontSize: "11.5px" }}
-                >
-                  Student Portal
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleQuickRole(2)}
-                  className="btn btn-secondary btn-sm"
-                  style={{ padding: "6px 8px", fontSize: "11.5px" }}
-                >
-                  Staff Portal
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleQuickRole(3)}
-                  className="btn btn-primary btn-sm"
-                  style={{ padding: "6px 8px", fontSize: "11.5px" }}
-                >
-                  Admin Portal
-                </button>
-              </div>
-              <div style={{ color: "var(--color-slate)" }}>
-                Student: <code>student@campuscare.ac.id</code> /{" "}
-                <code>student123</code>
-              </div>
-              <div style={{ color: "var(--color-slate)" }}>
-                Staff: <code>staff@campuscare.ac.id</code> /{" "}
-                <code>staff123</code> · Admin:{" "}
-                <code>admin@campuscare.ac.id</code> / <code>admin123</code>
-              </div>
-            </div>
           </form>
         ) : (
           <form onSubmit={handleRegister}>
@@ -307,7 +316,16 @@ export default function AuthPage() {
 
             <div className="form-group">
               <label className="form-label" htmlFor="reg_nim">
-                Student ID Number (NIM)
+                Student ID Number (NIM){" "}
+                <span
+                  style={{
+                    fontWeight: 400,
+                    color: "var(--color-slate)",
+                    fontSize: "12px",
+                  }}
+                >
+                  (Optional)
+                </span>
               </label>
               <input
                 type="text"
@@ -316,7 +334,6 @@ export default function AuthPage() {
                 placeholder="e.g. 2201010199"
                 value={regNim}
                 onChange={(e) => setRegNim(e.target.value)}
-                required
               />
             </div>
 
@@ -348,6 +365,18 @@ export default function AuthPage() {
                 onChange={(e) => setRegPassword(e.target.value)}
                 required
               />
+            </div>
+
+            <div
+              style={{
+                fontSize: "12px",
+                color: "var(--color-slate)",
+                marginBottom: "12px",
+                lineHeight: 1.5,
+              }}
+            >
+              Student registration creates a Student account. After registering,
+              please confirm your email address before signing in.
             </div>
 
             <button

@@ -9,7 +9,7 @@ const nextConfig: NextConfig = {
     return [
       {
         source: "/",
-        destination: "/student",
+        destination: "/login",
         permanent: false,
       },
     ];
