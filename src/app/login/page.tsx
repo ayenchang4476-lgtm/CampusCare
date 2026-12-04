@@ -12,6 +12,10 @@ const QUERY_ERROR_MESSAGES: Record<string, string> = {
     "Your account profile was not found in the database. Please sign out and contact CampusCare support.",
   role_invalid:
     "Your account does not have a valid CampusCare role assigned. Please contact support.",
+  oauth_cancelled:
+    "Google sign-in was cancelled. You can try again or sign in with your campus email.",
+  oauth_failed:
+    "Unable to complete Google sign-in. Please verify Google OAuth is enabled and try again.",
 };
 
 function PasswordField({
@@ -102,8 +106,16 @@ function PasswordField({
 
 export default function AuthPage() {
   const router = useRouter();
-  const { isReady, currentUser, login, register, logout, flash, clearFlash } =
-    useCampusCare();
+  const {
+    isReady,
+    currentUser,
+    login,
+    loginWithGoogle,
+    register,
+    logout,
+    flash,
+    clearFlash,
+  } = useCampusCare();
 
   const [mode, setMode] = useState<"signin" | "register">("signin");
 
@@ -123,6 +135,7 @@ export default function AuthPage() {
   const [queryErrorCode, setQueryErrorCode] = useState<string | null>(null);
   const [confirmationNotice, setConfirmationNotice] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -214,6 +227,18 @@ export default function AuthPage() {
     setError("");
     router.replace("/login");
     router.refresh();
+  };
+
+  const handleGoogleAuth = async () => {
+    if (submitting || googleLoading) return;
+    setError("");
+    setConfirmationNotice("");
+    setGoogleLoading(true);
+    const res = await loginWithGoogle();
+    if (!res.ok) {
+      setGoogleLoading(false);
+      setError(res.error ?? "Unable to sign in with Google.");
+    }
   };
 
   return (
@@ -345,6 +370,44 @@ export default function AuthPage() {
           </div>
         )}
 
+        <button
+          type="button"
+          onClick={handleGoogleAuth}
+          disabled={submitting || googleLoading}
+          className="btn-google"
+        >
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+          >
+            <path
+              fill="#4285F4"
+              d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+            />
+            <path
+              fill="#34A853"
+              d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+            />
+            <path
+              fill="#FBBC05"
+              d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+            />
+            <path
+              fill="#EA4335"
+              d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+            />
+          </svg>
+          <span>
+            {googleLoading ? "Connecting to Google..." : "Continue with Google"}
+          </span>
+        </button>
+
+        <div className="auth-divider" role="separator" aria-label="or">
+          <span>OR</span>
+        </div>
+
         {mode === "signin" ? (
           <form onSubmit={handleSignIn}>
             <div className="form-group">
@@ -379,7 +442,7 @@ export default function AuthPage() {
 
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || googleLoading}
               className="btn-pill-arrow btn-primary"
               style={{ width: "100%", marginTop: "6px", paddingLeft: "28px" }}
             >
@@ -471,7 +534,7 @@ export default function AuthPage() {
 
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || googleLoading}
               className="btn-pill-arrow btn-primary"
               style={{ width: "100%", marginTop: "6px", paddingLeft: "28px" }}
             >

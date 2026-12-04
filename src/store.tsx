@@ -102,6 +102,7 @@ interface CampusCareContextType {
   clearFlash: () => void;
   refreshData: () => Promise<void>;
   login: (email: string, password: string) => Promise<LoginResult>;
+  loginWithGoogle: () => Promise<{ ok: boolean; error?: string }>;
   register: (payload: {
     userName: string;
     studentNim?: string;
@@ -424,6 +425,38 @@ export function CampusCareProvider({
     },
     []
   );
+
+  const loginWithGoogle = useCallback(async (): Promise<{
+    ok: boolean;
+    error?: string;
+  }> => {
+    if (!isSupabaseConfigured || !supabase) {
+      return {
+        ok: false,
+        error:
+          "Supabase is not configured. Check your environment configuration.",
+      };
+    }
+
+    const redirectTo =
+      typeof window !== "undefined"
+        ? `${window.location.origin}/auth/callback`
+        : undefined;
+
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: redirectTo ? { redirectTo } : undefined,
+    });
+
+    if (error) {
+      return {
+        ok: false,
+        error: error.message || "Unable to start Google sign-in.",
+      };
+    }
+
+    return { ok: true };
+  }, []);
 
   const register = useCallback(
     async (payload: {
@@ -873,6 +906,7 @@ export function CampusCareProvider({
         clearFlash: () => setFlash(null),
         refreshData,
         login,
+        loginWithGoogle,
         register,
         logout,
         updateProfile,
