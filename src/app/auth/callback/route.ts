@@ -2,15 +2,25 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { getPortalPathForRole, normalizeRoleName } from "@/lib/auth/roles";
 
+function redirectRelative(pathWithQuery: string): NextResponse {
+  // Use a relative Location so redirects always stay on the browser's current
+  // origin (localhost or LAN IP) without trusting Host / X-Forwarded-Host headers.
+  return new NextResponse(null, {
+    status: 307,
+    headers: {
+      Location: pathWithQuery,
+    },
+  });
+}
+
 export async function GET(request: NextRequest) {
-  const { searchParams, origin } = request.nextUrl;
+  const { searchParams } = request.nextUrl;
   const code = searchParams.get("code");
   const oauthError = searchParams.get("error");
 
   const redirectToLogin = (errorCode: string) => {
-    const loginUrl = new URL("/login", origin);
-    loginUrl.searchParams.set("error", errorCode);
-    return NextResponse.redirect(loginUrl);
+    const params = new URLSearchParams({ error: errorCode });
+    return redirectRelative(`/login?${params.toString()}`);
   };
 
   if (oauthError) {
@@ -59,5 +69,5 @@ export async function GET(request: NextRequest) {
     return redirectToLogin("role_invalid");
   }
 
-  return NextResponse.redirect(new URL(getPortalPathForRole(roleName), origin));
+  return redirectRelative(getPortalPathForRole(roleName));
 }
