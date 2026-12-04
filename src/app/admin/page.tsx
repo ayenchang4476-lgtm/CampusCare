@@ -1107,16 +1107,7 @@ export default function AdminPortalPage() {
           {/* TAB 2: COMPLAINTS TABLE */}
           {tab === "complaints" && (
             <div className="admin-panel">
-              <div
-                style={{
-                  padding: "18px 24px",
-                  display: "flex",
-                  gap: "12px",
-                  flexWrap: "wrap",
-                  borderBottom: "1px solid #E3E8EF",
-                  background: "#FAFBFC",
-                }}
-              >
+              <div className="admin-filter-toolbar">
                 <input
                   ref={searchInputRef}
                   type="search"
@@ -2225,16 +2216,8 @@ export default function AdminPortalPage() {
         >
           <div className="admin-modal">
             <form onSubmit={handleSaveDetails}>
-              <div
-                style={{
-                  padding: "24px 28px",
-                  borderBottom: "1px solid #E3E8EF",
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "flex-start",
-                }}
-              >
-                <div>
+              <div className="admin-modal-header">
+                <div style={{ minWidth: 0 }}>
                   <span className="admin-eyebrow">
                     {formatTicketId(editingComplaint.complaintID)} · Complaint
                     details
@@ -2259,11 +2242,10 @@ export default function AdminPortalPage() {
                 </button>
               </div>
 
-              <div style={{ padding: "24px 28px" }}>
+              <div className="admin-modal-body">
                 <div
+                  className="admin-modal-grid"
                   style={{
-                    display: "grid",
-                    gridTemplateColumns: "1fr 1fr",
                     gap: "16px",
                     marginBottom: "20px",
                     fontSize: "13.5px",
@@ -2351,9 +2333,8 @@ export default function AdminPortalPage() {
                 </div>
 
                 <div
+                  className="admin-modal-grid"
                   style={{
-                    display: "grid",
-                    gridTemplateColumns: "1fr 1fr",
                     gap: "16px",
                     marginBottom: "16px",
                   }}
@@ -2452,10 +2433,11 @@ export default function AdminPortalPage() {
                       display: "flex",
                       justifyContent: "space-between",
                       alignItems: "center",
+                      flexWrap: "wrap",
                       gap: "12px",
                     }}
                   >
-                    <div>
+                    <div style={{ minWidth: 0 }}>
                       <div style={{ color: "#d97706", fontWeight: 700 }}>
                         {"★".repeat(editingComplaint.feedback.feedbackRating)} (
                         {editingComplaint.feedback.feedbackRating}/5)
@@ -2492,17 +2474,7 @@ export default function AdminPortalPage() {
                 )}
               </div>
 
-              <div
-                style={{
-                  padding: "16px 28px",
-                  borderTop: "1px solid #E3E8EF",
-                  display: "flex",
-                  justifyContent: "space-between",
-                  gap: "12px",
-                  background: "#FAFBFC",
-                  flexWrap: "wrap",
-                }}
-              >
+              <div className="admin-modal-footer">
                 <button
                   type="button"
                   className="btn btn-danger btn-sm"
@@ -2511,7 +2483,7 @@ export default function AdminPortalPage() {
                 >
                   Delete Complaint
                 </button>
-                <div style={{ display: "flex", gap: "12px" }}>
+                <div style={{ display: "flex", gap: "12px", flexWrap: "wrap" }}>
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
