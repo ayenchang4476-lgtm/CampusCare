@@ -14,6 +14,92 @@ const QUERY_ERROR_MESSAGES: Record<string, string> = {
     "Your account does not have a valid CampusCare role assigned. Please contact support.",
 };
 
+function PasswordField({
+  id,
+  value,
+  onChange,
+  placeholder,
+  visible,
+  onToggleVisibility,
+}: {
+  id: string;
+  value: string;
+  onChange: (value: string) => void;
+  placeholder: string;
+  visible: boolean;
+  onToggleVisibility: () => void;
+}) {
+  return (
+    <div style={{ position: "relative" }}>
+      <input
+        type={visible ? "text" : "password"}
+        id={id}
+        className="form-control"
+        style={{ paddingRight: "46px" }}
+        placeholder={placeholder}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        required
+      />
+      <button
+        type="button"
+        onClick={onToggleVisibility}
+        aria-label={visible ? "Hide password" : "Show password"}
+        aria-pressed={visible}
+        title={visible ? "Hide password" : "Show password"}
+        style={{
+          position: "absolute",
+          right: "12px",
+          top: "50%",
+          transform: "translateY(-50%)",
+          background: "transparent",
+          border: "none",
+          padding: "4px",
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          color: "var(--color-slate)",
+          cursor: "pointer",
+        }}
+      >
+        {visible ? (
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+            <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+            <path d="m1 1 22 22" />
+            <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
+          </svg>
+        ) : (
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+        )}
+      </button>
+    </div>
+  );
+}
+
 export default function AuthPage() {
   const router = useRouter();
   const { isReady, currentUser, login, register, logout, flash, clearFlash } =
@@ -24,12 +110,14 @@ export default function AuthPage() {
   // Sign-In state
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
 
   // Register state
   const [regName, setRegName] = useState("");
   const [regNim, setRegNim] = useState("");
   const [regEmail, setRegEmail] = useState("");
   const [regPassword, setRegPassword] = useState("");
+  const [showRegPassword, setShowRegPassword] = useState(false);
 
   const [error, setError] = useState("");
   const [queryErrorCode, setQueryErrorCode] = useState<string | null>(null);
@@ -104,10 +192,12 @@ export default function AuthPage() {
         );
         setEmail(regEmail.trim().toLowerCase());
         setPassword("");
+        setShowPassword(false);
         setRegName("");
         setRegNim("");
         setRegEmail("");
         setRegPassword("");
+        setShowRegPassword(false);
         setMode("signin");
       } else {
         router.replace(res.redirectPath ?? "/student");
@@ -187,6 +277,7 @@ export default function AuthPage() {
             onClick={() => {
               setMode("signin");
               setError("");
+              setShowRegPassword(false);
             }}
             className={`filter-btn ${mode === "signin" ? "active" : ""}`}
             style={{ flex: 1 }}
@@ -199,6 +290,7 @@ export default function AuthPage() {
               setMode("register");
               setError("");
               setConfirmationNotice("");
+              setShowPassword(false);
             }}
             className={`filter-btn ${mode === "register" ? "active" : ""}`}
             style={{ flex: 1 }}
@@ -275,14 +367,13 @@ export default function AuthPage() {
               <label className="form-label" htmlFor="password">
                 Password
               </label>
-              <input
-                type="password"
+              <PasswordField
                 id="password"
-                className="form-control"
-                placeholder="••••••••"
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
+                onChange={setPassword}
+                placeholder="••••••••"
+                visible={showPassword}
+                onToggleVisibility={() => setShowPassword((prev) => !prev)}
               />
             </div>
 
@@ -356,14 +447,13 @@ export default function AuthPage() {
               <label className="form-label" htmlFor="reg_password">
                 Password
               </label>
-              <input
-                type="password"
+              <PasswordField
                 id="reg_password"
-                className="form-control"
-                placeholder="Minimum 6 characters"
                 value={regPassword}
-                onChange={(e) => setRegPassword(e.target.value)}
-                required
+                onChange={setRegPassword}
+                placeholder="Minimum 6 characters"
+                visible={showRegPassword}
+                onToggleVisibility={() => setShowRegPassword((prev) => !prev)}
               />
             </div>
 
