@@ -6,6 +6,8 @@ export type DbComplaintStatus =
   | "resolved"
   | "rejected";
 
+export type ComplaintStatus = DbComplaintStatus;
+
 export type DbEvidenceType = "complaint" | "resolution";
 
 export interface RoleRecord {

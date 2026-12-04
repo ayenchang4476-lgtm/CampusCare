@@ -1,12 +1,13 @@
 "use client";
 
 import React from "react";
+import { formatShortDate } from "@/lib/formatters";
 import {
-  formatShortDate,
   getStatusLabel,
   type ComplaintStatus,
-} from "@/store";
-import type { ComplaintUpdate, Evidence } from "@/types/campuscare";
+  type ComplaintUpdate,
+  type Evidence,
+} from "@/types/campuscare";
 
 function getSafeEvidenceUrl(url: string | null | undefined): string | null {
   if (!url) return null;

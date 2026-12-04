@@ -8,7 +8,9 @@ import React, {
   useMemo,
   useState,
 } from "react";
-import Link from "next/link";
+import {
+  formatTicketId,
+} from "@/lib/formatters";
 import {
   isSupabaseConfigured,
   supabase,
@@ -885,47 +887,88 @@ export function CampusCareProvider({
     [allComplaints]
   );
 
+  const clearFlash = useCallback(() => setFlash(null), []);
+
+  const contextValue = useMemo<CampusCareContextType>(
+    () => ({
+      isReady,
+      dataLoading,
+      dataError,
+      storageMode,
+      currentUser,
+      categories,
+      activeCategories,
+      locations,
+      activeLocations,
+      staffAccounts,
+      allProfiles,
+      complaints,
+      allComplaints,
+      flash,
+      setFlash,
+      clearFlash,
+      refreshData,
+      login,
+      loginWithGoogle,
+      register,
+      logout,
+      updateProfile,
+      updatePassword,
+      submitComplaint,
+      adminUpdateComplaint,
+      adminDeleteComplaint,
+      adminDeleteFeedback,
+      adminSaveCategory,
+      adminDeleteCategory,
+      adminSaveLocation,
+      adminDeleteLocation,
+      staffUpdateComplaint,
+      submitFeedback,
+      getSignedEvidenceUrl,
+      getComplaintById,
+      getAnyComplaintById,
+    }),
+    [
+      isReady,
+      dataLoading,
+      dataError,
+      storageMode,
+      currentUser,
+      categories,
+      activeCategories,
+      locations,
+      activeLocations,
+      staffAccounts,
+      allProfiles,
+      complaints,
+      allComplaints,
+      flash,
+      clearFlash,
+      refreshData,
+      login,
+      loginWithGoogle,
+      register,
+      logout,
+      updateProfile,
+      updatePassword,
+      submitComplaint,
+      adminUpdateComplaint,
+      adminDeleteComplaint,
+      adminDeleteFeedback,
+      adminSaveCategory,
+      adminDeleteCategory,
+      adminSaveLocation,
+      adminDeleteLocation,
+      staffUpdateComplaint,
+      submitFeedback,
+      getSignedEvidenceUrl,
+      getComplaintById,
+      getAnyComplaintById,
+    ]
+  );
+
   return (
-    <CampusCareContext.Provider
-      value={{
-        isReady,
-        dataLoading,
-        dataError,
-        storageMode,
-        currentUser,
-        categories,
-        activeCategories,
-        locations,
-        activeLocations,
-        staffAccounts,
-        allProfiles,
-        complaints,
-        allComplaints,
-        flash,
-        setFlash,
-        clearFlash: () => setFlash(null),
-        refreshData,
-        login,
-        loginWithGoogle,
-        register,
-        logout,
-        updateProfile,
-        updatePassword,
-        submitComplaint,
-        adminUpdateComplaint,
-        adminDeleteComplaint,
-        adminDeleteFeedback,
-        adminSaveCategory,
-        adminDeleteCategory,
-        adminSaveLocation,
-        adminDeleteLocation,
-        staffUpdateComplaint,
-        submitFeedback,
-        getSignedEvidenceUrl,
-        getComplaintById,
-        getAnyComplaintById,
-      }}
-    >
+    <CampusCareContext.Provider value={contextValue}>
       {children}
     </CampusCareContext.Provider>
   );
@@ -937,138 +980,12 @@ export function useCampusCare() {
   return ctx;
 }
 
-export const formatTicketId = (id: number) =>
-  `#CMP-${String(id).padStart(4, "0")}`;
-
-export const formatShortDate = (iso: string) =>
-  new Date(iso).toLocaleDateString("en-US", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-
-export const formatLongDate = (iso: string) =>
-  new Date(iso).toLocaleDateString("en-US", {
-    day: "2-digit",
-    month: "long",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-
-// ============================================================================
-// SHARED UI COMPONENTS (StatusBadge, FlashBanner, Footer)
-// ============================================================================
-export function StatusBadge({
-  status,
-  large = false,
-}: {
-  status: DbComplaintStatus;
-  large?: boolean;
-}) {
-  const map: Record<DbComplaintStatus, { cls: string; text: string }> = {
-    pending: {
-      cls: "badge-pending",
-      text: large ? "Pending Review" : "Pending",
-    },
-    in_progress: {
-      cls: "badge-in-progress",
-      text: large ? "In Progress" : "In Progress",
-    },
-    resolved: { cls: "badge-resolved", text: "Resolved" },
-    rejected: { cls: "badge-rejected", text: "Rejected" },
-  };
-  const cfg = map[status] ?? map.pending;
-  return (
-    <span
-      className={`status-badge ${cfg.cls}`}
-      style={large ? { fontSize: "14px", padding: "8px 20px" } : undefined}
-    >
-      <span className="status-dot" />
-      {cfg.text}
-    </span>
-  );
-}
-
-export function FlashBanner() {
-  const { flash, clearFlash, dataError } = useCampusCare();
-  if (!flash && !dataError) return null;
-  return (
-    <div className="container">
-      {flash && (
-        <div className={`alert alert-${flash.type}`}>
-          <span>{flash.text}</span>
-          <button type="button" onClick={clearFlash} className="close-btn">
-            ✕
-          </button>
-        </div>
-      )}
-      {dataError && (
-        <div className="alert alert-danger">
-          <span>{dataError}</span>
-        </div>
-      )}
-    </div>
-  );
-}
-
-export function Footer() {
-  const { storageMode, currentUser } = useCampusCare();
-  const portalHref = currentUser
-    ? getPortalPathForRole(currentUser.roleName)
-    : "/login";
-
-  return (
-    <footer className="site-footer">
-      <div className="container">
-        <div className="footer-content">
-          <div className="footer-brand">
-            <h4>CampusCare</h4>
-            <p>
-              Integrated student complaint and campus aspiration service built
-              with Next.js, TypeScript, Supabase &amp; CSS.
-            </p>
-            <div className="footer-status">
-              <span
-                className="status-dot"
-                style={{
-                  background:
-                    storageMode === "supabase" ? "#10b981" : "#f59e0b",
-                }}
-              />
-              {storageMode === "supabase"
-                ? "Supabase Database & Storage Connected"
-                : "Supabase Not Configured"}
-            </div>
-          </div>
-
-          <div className="footer-links">
-            <h5>Portal Access</h5>
-            <ul>
-              <li>
-                <Link href={portalHref}>
-                  {currentUser ? "My Portal" : "Portal Sign In"}
-                </Link>
-              </li>
-            </ul>
-          </div>
-
-          <div className="footer-links">
-            <h5>Account &amp; Access</h5>
-            <ul>
-              <li>
-                <Link href="/login">Sign In / Register</Link>
-              </li>
-            </ul>
-          </div>
-        </div>
-
-        <div className="footer-bottom">
-          <p>&copy; {new Date().getFullYear()} CampusCare.</p>
-        </div>
-      </div>
-    </footer>
-  );
-}
+// Re-export formatters and shared UI primitives for backward compatibility
+export {
+  formatTicketId,
+  formatShortDate,
+  formatLongDate,
+} from "@/lib/formatters";
+export { StatusBadge } from "@/components/ui/StatusBadge";
+export { FlashBanner } from "@/components/ui/FlashBanner";
+export { Footer } from "@/components/ui/Footer";
