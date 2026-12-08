@@ -31,41 +31,40 @@ function isUserActive(bannedUntil?: string | null): boolean {
   return bannedMs <= Date.now();
 }
 
-async function listAllAuthUsers(
-  adminClient: NonNullable<ReturnType<typeof createSupabaseAdminClient>>
+async function fetchAuthUsersByIds(
+  adminClient: NonNullable<ReturnType<typeof createSupabaseAdminClient>>,
+  userIds: string[]
 ) {
-  const users: Array<{
-    id: string;
-    email?: string;
-    banned_until?: string;
-    last_sign_in_at?: string;
-  }> = [];
-
-  let page = 1;
-  const perPage = 200;
-
-  while (page <= 20) {
-    const { data, error } = await adminClient.auth.admin.listUsers({
-      page,
-      perPage,
-    });
-    if (error) {
-      return { ok: false as const, error: error.message };
+  const authMap = new Map<
+    string,
+    {
+      id: string;
+      email?: string;
+      banned_until?: string;
+      last_sign_in_at?: string;
     }
-    const batch = data?.users ?? [];
-    for (const u of batch) {
-      users.push({
+  >();
+
+  const batchSize = 10;
+  for (let i = 0; i < userIds.length; i += batchSize) {
+    const batch = userIds.slice(i, i + batchSize);
+    const results = await Promise.all(
+      batch.map((id) => adminClient.auth.admin.getUserById(id))
+    );
+
+    for (const { data, error } of results) {
+      if (error || !data?.user) continue;
+      const u = data.user;
+      authMap.set(u.id, {
         id: u.id,
         email: u.email,
         banned_until: (u as { banned_until?: string }).banned_until,
         last_sign_in_at: u.last_sign_in_at,
       });
     }
-    if (batch.length < perPage) break;
-    page += 1;
   }
 
-  return { ok: true as const, users };
+  return authMap;
 }
 
 export async function GET() {
@@ -109,14 +108,11 @@ export async function GET() {
     );
   }
 
-  const [profilesRes, authUsersRes] = await Promise.all([
-    adminClient
-      .from("profiles")
-      .select("id, full_name, role_id, staff_title, department, created_at")
-      .eq("role_id", roleRes.roleId)
-      .order("full_name", { ascending: true }),
-    listAllAuthUsers(adminClient),
-  ]);
+  const profilesRes = await adminClient
+    .from("profiles")
+    .select("id, full_name, role_id, staff_title, department, created_at")
+    .eq("role_id", roleRes.roleId)
+    .order("full_name", { ascending: true });
 
   if (profilesRes.error) {
     return NextResponse.json(
@@ -125,17 +121,14 @@ export async function GET() {
     );
   }
 
-  if (!authUsersRes.ok) {
-    return NextResponse.json(
-      { ok: false, error: authUsersRes.error },
-      { status: 500 }
-    );
-  }
+  const staffProfiles = profilesRes.data ?? [];
+  const authMap = await fetchAuthUsersByIds(
+    adminClient,
+    staffProfiles.map((p) => String(p.id))
+  );
 
-  const authMap = new Map(authUsersRes.users.map((u) => [u.id, u]));
-
-  const staff: ManagedStaffMember[] = (profilesRes.data ?? []).map((p) => {
-    const authUser = authMap.get(p.id);
+  const staff: ManagedStaffMember[] = staffProfiles.map((p) => {
+    const authUser = authMap.get(String(p.id));
     const bannedUntil = authUser?.banned_until ?? null;
     return {
       id: String(p.id),
@@ -145,7 +138,7 @@ export async function GET() {
       department: typeof p.department === "string" ? p.department : null,
       roleId: Number(p.role_id),
       createdAt: String(p.created_at ?? ""),
-      isActive: isUserActive(bannedUntil),
+      isActive: Boolean(authUser) && isUserActive(bannedUntil),
       bannedUntil,
       lastSignInAt: authUser?.last_sign_in_at ?? null,
     };
@@ -238,31 +231,10 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // Explicit duplicate email check before creating an auth account.
-  const existingUsersRes = await listAllAuthUsers(adminClient);
-  if (!existingUsersRes.ok) {
-    return NextResponse.json(
-      { ok: false, error: existingUsersRes.error },
-      { status: 500 }
-    );
-  }
-
-  const duplicate = existingUsersRes.users.some(
-    (u) => (u.email ?? "").trim().toLowerCase() === emailCheck.value
-  );
-  if (duplicate) {
-    return NextResponse.json(
-      {
-        ok: false,
-        error: "An account with this email address already exists.",
-      },
-      { status: 409 }
-    );
-  }
-
   const { fullName, staffTitle, department } = profileCheck.values;
 
-  // Create confirmed Auth account using Admin API (does not depend on unverified SMTP invites).
+  // Create confirmed Auth account using Admin API (enforces unique email at Auth DB level
+  // and does not depend on unverified SMTP invites).
   const { data: created, error: createError } =
     await adminClient.auth.admin.createUser({
       email: emailCheck.value,
@@ -275,9 +247,11 @@ export async function POST(request: NextRequest) {
 
   if (createError || !created.user) {
     const msg = createError?.message || "Unable to create Staff auth account.";
+    const lower = msg.toLowerCase();
     const isDup =
-      msg.toLowerCase().includes("already") ||
-      msg.toLowerCase().includes("duplicate");
+      lower.includes("already") ||
+      lower.includes("duplicate") ||
+      lower.includes("exists");
     return NextResponse.json(
       {
         ok: false,

@@ -297,7 +297,27 @@ export function CampusCareProvider({
           return;
         }
 
-        if (isAuthUserBanned(session.user as { banned_until?: string | null })) {
+        // Verify the authenticated user directly against Supabase Auth so
+        // server-side ban changes (`banned_until`) are caught immediately.
+        const {
+          data: { user: verifiedUser },
+          error: userError,
+        } = await client.auth.getUser();
+
+        if (!active) return;
+
+        if (userError || !verifiedUser) {
+          await client.auth.signOut().catch(() => undefined);
+          if (!active) return;
+          setCurrentUser(null);
+          clearPortalData();
+          setIsReady(true);
+          return;
+        }
+
+        if (
+          isAuthUserBanned(verifiedUser as { banned_until?: string | null })
+        ) {
           await client.auth.signOut().catch(() => undefined);
           if (!active) return;
           setCurrentUser(null);
@@ -308,7 +328,7 @@ export function CampusCareProvider({
 
         const profileRes = await fetchAuthenticatedProfile(
           client,
-          session.user
+          verifiedUser
         );
         if (!active) return;
 

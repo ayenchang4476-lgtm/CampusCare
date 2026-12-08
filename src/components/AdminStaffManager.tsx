@@ -172,6 +172,17 @@ export function AdminStaffManager({
     void loadManagedStaff();
   }, [loadManagedStaff]);
 
+  useEffect(() => {
+    if (!editingStaff) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !savingEdit) {
+        setEditingStaff(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [editingStaff, savingEdit]);
+
   const handleCreateStaff = async (e: React.FormEvent) => {
     e.preventDefault();
     if (creating) return;
@@ -560,6 +571,7 @@ export function AdminStaffManager({
               <input
                 id="staff-create-password"
                 type={showPassword ? "text" : "password"}
+                autoComplete="new-password"
                 className="form-control"
                 placeholder="Min 8 chars, upper, lower, number & symbol"
                 value={password}
@@ -820,6 +832,9 @@ export function AdminStaffManager({
       {editingStaff && (
         <div
           className="admin-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-staff-modal-title"
           onClick={(e) => {
             if (e.target === e.currentTarget && !savingEdit) {
               setEditingStaff(null);
@@ -828,18 +843,11 @@ export function AdminStaffManager({
         >
           <div className="admin-modal">
             <form onSubmit={handleSaveEdit}>
-              <div
-                style={{
-                  padding: "22px 26px",
-                  borderBottom: "1px solid #E3E8EF",
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                }}
-              >
-                <div>
+              <div className="admin-modal-header">
+                <div style={{ minWidth: 0 }}>
                   <span className="admin-eyebrow">Staff Account</span>
                   <h2
+                    id="edit-staff-modal-title"
                     style={{
                       fontFamily: "var(--font-serif)",
                       fontSize: "21px",
@@ -851,7 +859,9 @@ export function AdminStaffManager({
                 </div>
                 <button
                   type="button"
+                  aria-label="Close modal"
                   className="btn btn-secondary btn-sm"
+                  style={{ padding: "6px 12px" }}
                   onClick={() => setEditingStaff(null)}
                   disabled={savingEdit}
                 >
@@ -859,7 +869,7 @@ export function AdminStaffManager({
                 </button>
               </div>
 
-              <div style={{ padding: "22px 26px" }}>
+              <div className="admin-modal-body">
                 {editError && (
                   <div className="alert alert-danger" style={{ marginBottom: "16px" }}>
                     <span>{editError}</span>
@@ -925,14 +935,8 @@ export function AdminStaffManager({
               </div>
 
               <div
-                style={{
-                  padding: "16px 26px",
-                  borderTop: "1px solid #E3E8EF",
-                  display: "flex",
-                  justifyContent: "flex-end",
-                  gap: "10px",
-                  background: "#FAFBFC",
-                }}
+                className="admin-modal-footer"
+                style={{ justifyContent: "flex-end" }}
               >
                 <button
                   type="button"
