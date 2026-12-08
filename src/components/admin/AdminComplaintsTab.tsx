@@ -2,6 +2,11 @@
 
 import React from "react";
 import { formatShortDate, formatTicketId } from "@/lib/formatters";
+import {
+  URGENCY_FILTER_OPTIONS,
+  type ComplaintUrgencyLevel,
+} from "@/lib/complaints/urgency";
+import { UrgencyBadge } from "@/components/UrgencyBadge";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import {
   COMPLAINT_STATUS_OPTIONS,
@@ -15,6 +20,7 @@ export function AdminComplaintsTab({
   searchQuery,
   statusFilter,
   categoryFilter,
+  urgencyFilter,
   sortOrder,
   staffFilterId,
   activeStaffFilterName,
@@ -27,6 +33,7 @@ export function AdminComplaintsTab({
   onSearchChange,
   onStatusChange,
   onCategoryChange,
+  onUrgencyChange,
   onSortChange,
   onResetFilters,
   onClearStaffFilter,
@@ -37,7 +44,8 @@ export function AdminComplaintsTab({
   searchQuery: string;
   statusFilter: string;
   categoryFilter: string;
-  sortOrder: "newest" | "oldest" | "title";
+  urgencyFilter: "all" | ComplaintUrgencyLevel;
+  sortOrder: "newest" | "oldest" | "title" | "urgency";
   staffFilterId: string | null;
   activeStaffFilterName: string | null;
   categoryBreakdown: CategoryBreakdownItem[];
@@ -49,7 +57,8 @@ export function AdminComplaintsTab({
   onSearchChange: (val: string) => void;
   onStatusChange: (val: string) => void;
   onCategoryChange: (val: string) => void;
-  onSortChange: (val: "newest" | "oldest" | "title") => void;
+  onUrgencyChange: (val: "all" | ComplaintUrgencyLevel) => void;
+  onSortChange: (val: "newest" | "oldest" | "title" | "urgency") => void;
   onResetFilters: () => void;
   onClearStaffFilter: () => void;
   onPageChange: (nextPage: number) => void;
@@ -96,12 +105,31 @@ export function AdminComplaintsTab({
         <select
           className="form-select"
           style={{ width: "auto" }}
+          aria-label="Filter by urgency"
+          value={urgencyFilter}
+          onChange={(e) =>
+            onUrgencyChange(e.target.value as "all" | ComplaintUrgencyLevel)
+          }
+        >
+          <option value="all">All urgency</option>
+          {URGENCY_FILTER_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+        <select
+          className="form-select"
+          style={{ width: "auto" }}
           value={sortOrder}
           onChange={(e) =>
-            onSortChange(e.target.value as "newest" | "oldest" | "title")
+            onSortChange(
+              e.target.value as "newest" | "oldest" | "title" | "urgency"
+            )
           }
         >
           <option value="newest">Newest first</option>
+          <option value="urgency">Most urgent first</option>
           <option value="oldest">Oldest first</option>
           <option value="title">Title A–Z</option>
         </select>
@@ -168,6 +196,7 @@ export function AdminComplaintsTab({
               <th>Complaint</th>
               <th>Category</th>
               <th>Submitted</th>
+              <th>Urgency</th>
               <th>Status</th>
               <th>Assigned Staff</th>
               <th></th>
@@ -177,7 +206,7 @@ export function AdminComplaintsTab({
             {paginatedRows.length === 0 ? (
               <tr>
                 <td
-                  colSpan={7}
+                  colSpan={8}
                   style={{ textAlign: "center", padding: "48px 20px" }}
                 >
                   {dataLoading
@@ -215,6 +244,14 @@ export function AdminComplaintsTab({
                   </td>
                   <td style={{ color: "#7A8499" }}>
                     {formatShortDate(c.complaintDate)}
+                  </td>
+                  <td>
+                    <UrgencyBadge
+                      complaintStatus={c.complaintStatus}
+                      complaintDate={c.complaintDate}
+                      staffID={c.staffID}
+                      showAge
+                    />
                   </td>
                   <td>
                     <StatusBadge status={c.complaintStatus} />

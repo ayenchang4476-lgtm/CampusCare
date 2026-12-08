@@ -5,7 +5,11 @@ import {
   supabaseAnonKey,
   supabaseUrl,
 } from "@/lib/supabase/config";
-import { getPortalPathForRole, normalizeRoleName } from "@/lib/auth/roles";
+import {
+  getPortalPathForRole,
+  isAuthUserBanned,
+  normalizeRoleName,
+} from "@/lib/auth/roles";
 
 const PROTECTED_PREFIXES = ["/student", "/staff", "/admin"] as const;
 
@@ -72,6 +76,17 @@ export async function middleware(request: NextRequest) {
     return supabaseResponse;
   }
 
+  if (isAuthUserBanned(user as { banned_until?: string | null })) {
+    await supabase.auth.signOut().catch(() => undefined);
+    if (
+      pathname.startsWith("/login") &&
+      searchParams.get("error") === "account_deactivated"
+    ) {
+      return supabaseResponse;
+    }
+    return redirectTo("/login", { error: "account_deactivated" });
+  }
+
   const { data: profile, error: profileError } = await supabase
     .from("profiles")
     .select("id, role_id")
@@ -108,10 +123,18 @@ export async function middleware(request: NextRequest) {
     return redirectTo(expectedPortal);
   }
 
+  const canAdminPreview =
+    roleName === "admin" &&
+    (pathname === "/student" ||
+      pathname.startsWith("/student/") ||
+      pathname === "/staff" ||
+      pathname.startsWith("/staff/"));
+
   if (
     isProtectedPath(pathname) &&
     pathname !== expectedPortal &&
-    !pathname.startsWith(`${expectedPortal}/`)
+    !pathname.startsWith(`${expectedPortal}/`) &&
+    !canAdminPreview
   ) {
     return redirectTo(expectedPortal);
   }

@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { formatLongDate, formatTicketId } from "@/lib/formatters";
 import { validateEvidenceFile } from "@/lib/supabase/campuscare";
+import { UrgencyBadge } from "@/components/UrgencyBadge";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import {
   ComplaintUpdatesList,
@@ -19,12 +20,14 @@ import type { StaffView } from "./StaffOverviewView";
 
 export function StaffDetailView({
   selected,
+  isAdminPreview = false,
   onStaffUpdate,
   onFlash,
   onPreviewImage,
   onNavigate,
 }: {
   selected: Complaint | null;
+  isAdminPreview?: boolean;
   onStaffUpdate: (payload: {
     complaintID: number;
     complaintStatus: ComplaintStatus;
@@ -120,7 +123,15 @@ export function StaffDetailView({
               {formatLongDate(selected.complaintDate)}
             </p>
           </div>
-          <StatusBadge status={selected.complaintStatus} large />
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            <UrgencyBadge
+              complaintStatus={selected.complaintStatus}
+              complaintDate={selected.complaintDate}
+              staffID={selected.staffID}
+              showAge
+            />
+            <StatusBadge status={selected.complaintStatus} large />
+          </div>
         </div>
       </div>
 
@@ -132,10 +143,19 @@ export function StaffDetailView({
           <p style={{ marginBottom: "20px", lineHeight: 1.65 }}>
             {selected.complaintDescription}
           </p>
+          {isAdminPreview && (
+            <div
+              className="alert alert-info"
+              style={{ marginBottom: "16px", fontSize: "13px" }}
+            >
+              Admin Preview Mode is read-only. Status updates, progress notes,
+              and resolution uploads are disabled here.
+            </div>
+          )}
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              if (saving) return;
+              if (isAdminPreview || saving) return;
               if (resFile) {
                 const check = validateEvidenceFile(resFile);
                 if (!check.ok) {
@@ -168,6 +188,7 @@ export function StaffDetailView({
                 id="staff-status"
                 className="form-select"
                 value={resStatus}
+                disabled={isAdminPreview}
                 onChange={(e) =>
                   setResStatus(e.target.value as ComplaintStatus)
                 }
@@ -189,6 +210,7 @@ export function StaffDetailView({
                 rows={4}
                 placeholder="Describe inspection findings, repairs completed, or next steps..."
                 value={note}
+                disabled={isAdminPreview}
                 onChange={(e) => setNote(e.target.value)}
               />
             </div>
@@ -202,6 +224,7 @@ export function StaffDetailView({
                 type="file"
                 accept="image/png, image/jpeg, image/webp, application/pdf"
                 className="form-control"
+                disabled={isAdminPreview}
                 onChange={(e) => {
                   const f = e.target.files?.[0] ?? null;
                   if (f) {
@@ -219,10 +242,16 @@ export function StaffDetailView({
             </div>
             <button
               type="submit"
-              disabled={saving}
+              disabled={isAdminPreview || saving}
               className="btn-pill-arrow btn-primary"
             >
-              <span>{saving ? "Saving..." : "Save Progress / Update"}</span>
+              <span>
+                {isAdminPreview
+                  ? "Disabled in Preview Mode"
+                  : saving
+                  ? "Saving..."
+                  : "Save Progress / Update"}
+              </span>
               <span className="arrow-circle">→</span>
             </button>
           </form>

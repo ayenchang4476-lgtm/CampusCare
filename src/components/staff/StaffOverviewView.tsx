@@ -1,7 +1,10 @@
 "use client";
 
-import React from "react";
+import React, { useMemo } from "react";
 import { formatShortDate, formatTicketId } from "@/lib/formatters";
+import { getComplaintUrgency } from "@/lib/complaints/urgency";
+import { CollapsibleSection } from "@/components/CollapsibleSection";
+import { UrgencyBadge } from "@/components/UrgencyBadge";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import type { AuthenticatedProfile, Complaint } from "@/types/campuscare";
 
@@ -36,6 +39,24 @@ export function StaffOverviewView({
   const resolvedC = staffComplaints.filter(
     (c) => c.complaintStatus === "resolved"
   ).length;
+  const urgentC = useMemo(
+    () =>
+      staffComplaints.filter((c) => {
+        const u = getComplaintUrgency(c);
+        return u.level === "critical" || u.level === "high";
+      }).length,
+    [staffComplaints]
+  );
+  const prioritizedComplaints = useMemo(
+    () =>
+      [...staffComplaints].sort(
+        (a, b) =>
+          getComplaintUrgency(b).weight - getComplaintUrgency(a).weight ||
+          new Date(b.complaintDate).getTime() -
+            new Date(a.complaintDate).getTime()
+      ),
+    [staffComplaints]
+  );
 
   return (
     <div className="container">
@@ -118,14 +139,18 @@ export function StaffOverviewView({
       </section>
 
       <div className="detail-grid" style={{ alignItems: "start" }}>
-        <section>
-          <div className="section-header">
-            <div>
-              <h2 className="section-title">Recent Assigned Complaints</h2>
-              <p className="section-subtitle">
-                Tickets routed to {activeStaff.userName}
-              </p>
-            </div>
+        <CollapsibleSection
+          title="Recent Assigned Complaints"
+          subtitle={`Tickets routed to ${activeStaff.userName} (ordered by urgency)`}
+          badge={
+            urgentC > 0 ? (
+              <span className="urgency-badge urgency-high">
+                <span className="urgency-bar" aria-hidden="true" />
+                {urgentC} Urgent
+              </span>
+            ) : undefined
+          }
+          headerActions={
             <button
               type="button"
               onClick={() => onNavigate("assigned")}
@@ -133,19 +158,21 @@ export function StaffOverviewView({
             >
               View All ({staffComplaints.length}) →
             </button>
-          </div>
-
+          }
+          className="modern-card"
+          bodyStyle={{ paddingTop: "12px" }}
+        >
           {dataLoading && staffComplaints.length === 0 ? (
-            <div className="modern-card" style={{ textAlign: "center" }}>
+            <div style={{ textAlign: "center", padding: "24px 0" }}>
               Loading assigned complaints...
             </div>
           ) : staffComplaints.length === 0 ? (
-            <div className="modern-card" style={{ textAlign: "center" }}>
+            <div style={{ textAlign: "center", padding: "24px 0" }}>
               No complaints assigned to {activeStaff.userName}.
             </div>
           ) : (
             <div className="recent-reports-panel">
-              {staffComplaints.slice(0, 4).map((item) => (
+              {prioritizedComplaints.slice(0, 4).map((item) => (
                 <div key={item.complaintID} className="recent-report-row">
                   <div className="recent-report-main">
                     <div className="recent-report-meta-top">
@@ -167,6 +194,12 @@ export function StaffOverviewView({
                     </p>
                   </div>
                   <div className="recent-report-actions">
+                    <UrgencyBadge
+                      complaintStatus={item.complaintStatus}
+                      complaintDate={item.complaintDate}
+                      staffID={item.staffID}
+                      showAge
+                    />
                     <StatusBadge status={item.complaintStatus} />
                     <button
                       type="button"
@@ -180,7 +213,7 @@ export function StaffOverviewView({
               ))}
             </div>
           )}
-        </section>
+        </CollapsibleSection>
 
         <aside className="modern-card">
           <h3 style={{ fontFamily: "var(--font-serif)", marginBottom: "14px" }}>

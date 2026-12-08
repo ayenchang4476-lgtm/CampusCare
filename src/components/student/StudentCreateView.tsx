@@ -15,6 +15,7 @@ export function StudentCreateView({
   activeCategories,
   activeLocations,
   dataLoading,
+  isAdminPreview = false,
   onSubmitComplaint,
   onFlash,
   onNavigate,
@@ -23,6 +24,7 @@ export function StudentCreateView({
   activeCategories: ComplaintCategory[];
   activeLocations: ComplaintLocation[];
   dataLoading: boolean;
+  isAdminPreview?: boolean;
   onSubmitComplaint: (payload: {
     categoryId: number;
     locationId: number;
@@ -62,7 +64,7 @@ export function StudentCreateView({
   }, [preview]);
 
   const pickFile = (picked: File | null) => {
-    if (!picked) return;
+    if (isAdminPreview || !picked) return;
     const validation = validateEvidenceFile(picked);
     if (!validation.ok) {
       onFlash({ type: "danger", text: validation.error });
@@ -75,6 +77,7 @@ export function StudentCreateView({
   };
 
   const clearFile = () => {
+    if (isAdminPreview) return;
     setFile(null);
     setPreview(null);
     if (fileRef.current) fileRef.current.value = "";
@@ -116,10 +119,20 @@ export function StudentCreateView({
           </div>
         </div>
 
+        {isAdminPreview && (
+          <div
+            className="alert alert-info"
+            style={{ marginBottom: "18px", fontSize: "13px" }}
+          >
+            Admin Preview Mode is read-only. Submitting new student complaints
+            and uploading evidence are disabled.
+          </div>
+        )}
+
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            if (submitting) return;
+            if (isAdminPreview || submitting) return;
             if (!categoryId || !locationId) {
               onFlash({
                 type: "danger",
@@ -168,7 +181,7 @@ export function StudentCreateView({
                 value={categoryId}
                 onChange={(e) => setCategoryId(e.target.value)}
                 required
-                disabled={activeCategories.length === 0}
+                disabled={isAdminPreview || activeCategories.length === 0}
               >
                 {activeCategories.length === 0 ? (
                   <option value="">
@@ -195,7 +208,7 @@ export function StudentCreateView({
                 value={locationId}
                 onChange={(e) => setLocationId(e.target.value)}
                 required
-                disabled={activeLocations.length === 0}
+                disabled={isAdminPreview || activeLocations.length === 0}
               >
                 {activeLocations.length === 0 ? (
                   <option value="">
@@ -224,6 +237,7 @@ export function StudentCreateView({
               placeholder="Brief summary of the issue"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
+              disabled={isAdminPreview}
               required
             />
           </div>
@@ -239,6 +253,7 @@ export function StudentCreateView({
               placeholder="Describe the issue and impact..."
               value={description}
               onChange={(e) => setDescription(e.target.value)}
+              disabled={isAdminPreview}
               required
             />
           </div>
@@ -247,17 +262,27 @@ export function StudentCreateView({
             <label className="form-label">Upload Supporting Proof</label>
             <div
               role="button"
-              tabIndex={0}
+              tabIndex={isAdminPreview ? -1 : 0}
+              aria-disabled={isAdminPreview}
               aria-label="Upload supporting proof file"
               className={`upload-dropzone ${dragging ? "dragover" : ""}`}
-              onClick={() => fileRef.current?.click()}
+              style={
+                isAdminPreview
+                  ? { opacity: 0.6, cursor: "not-allowed" }
+                  : undefined
+              }
+              onClick={() => {
+                if (!isAdminPreview) fileRef.current?.click();
+              }}
               onKeyDown={(e) => {
+                if (isAdminPreview) return;
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
                   fileRef.current?.click();
                 }
               }}
               onDragOver={(e) => {
+                if (isAdminPreview) return;
                 e.preventDefault();
                 setDragging(true);
               }}
@@ -265,6 +290,7 @@ export function StudentCreateView({
               onDrop={(e) => {
                 e.preventDefault();
                 setDragging(false);
+                if (isAdminPreview) return;
                 pickFile(e.dataTransfer.files?.[0] ?? null);
               }}
             >
@@ -272,6 +298,7 @@ export function StudentCreateView({
                 ref={fileRef}
                 type="file"
                 accept="image/png, image/jpeg, image/webp, application/pdf"
+                disabled={isAdminPreview}
                 style={{ display: "none" }}
                 onChange={(e) => pickFile(e.target.files?.[0] ?? null)}
               />
@@ -326,13 +353,20 @@ export function StudentCreateView({
             <button
               type="submit"
               disabled={
+                isAdminPreview ||
                 submitting ||
                 activeCategories.length === 0 ||
                 activeLocations.length === 0
               }
               className="btn-pill-arrow btn-primary btn-lg"
             >
-              <span>{submitting ? "Submitting..." : "Submit Complaint"}</span>
+              <span>
+                {isAdminPreview
+                  ? "Disabled in Preview Mode"
+                  : submitting
+                  ? "Submitting..."
+                  : "Submit Complaint"}
+              </span>
               <span className="arrow-circle">→</span>
             </button>
           </div>

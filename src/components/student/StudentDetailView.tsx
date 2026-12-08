@@ -24,11 +24,13 @@ const RATING_LABELS: Record<number, string> = {
 
 export function StudentDetailView({
   complaint,
+  isAdminPreview = false,
   onSubmitFeedback,
   onPreviewImage,
   onNavigate,
 }: {
   complaint: Complaint | null;
+  isAdminPreview?: boolean;
   onSubmitFeedback: (
     complaintId: number,
     rating: number,
@@ -262,6 +264,11 @@ export function StudentDetailView({
                 Back to Home
               </button>
             </div>
+          ) : isAdminPreview ? (
+            <p style={{ color: "var(--color-slate)", fontSize: "14px" }}>
+              No feedback submitted by this student yet. (Feedback submission is
+              disabled in Admin Preview Mode.)
+            </p>
           ) : (
             <form
               onSubmit={async (e) => {

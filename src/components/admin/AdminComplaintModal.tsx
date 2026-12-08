@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { formatShortDate, formatTicketId } from "@/lib/formatters";
+import { UrgencyBadge } from "@/components/UrgencyBadge";
 import {
   ComplaintUpdatesList,
   EvidenceGallery,
@@ -17,6 +18,7 @@ import {
 export function AdminComplaintModal({
   complaint,
   staffAccounts,
+  deactivatedStaffIds,
   onClose,
   onSave,
   onDeleteComplaint,
@@ -25,6 +27,7 @@ export function AdminComplaintModal({
 }: {
   complaint: Complaint | null;
   staffAccounts: StaffAccountOption[];
+  deactivatedStaffIds: Set<string>;
   onClose: () => void;
   onSave: (payload: {
     complaintID: number;
@@ -66,6 +69,12 @@ export function AdminComplaintModal({
   if (!complaint) return null;
 
   const feedback = complaint.feedback;
+  const activeStaffAccounts = staffAccounts.filter(
+    (st) => !deactivatedStaffIds.has(st.id)
+  );
+  const currentStaffDeactivated = Boolean(
+    complaint.staffID && deactivatedStaffIds.has(complaint.staffID)
+  );
 
   const handleSaveDetails = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -74,6 +83,17 @@ export function AdminComplaintModal({
     if (complaint.staffID && !editStaffId) {
       setModalError(
         "An assigned complaint cannot be unassigned here. Select a staff member."
+      );
+      return;
+    }
+
+    if (
+      editStaffId &&
+      editStaffId !== (complaint.staffID ?? "") &&
+      deactivatedStaffIds.has(editStaffId)
+    ) {
+      setModalError(
+        "Cannot assign complaint to a deactivated staff account. Select an active staff member."
       );
       return;
     }
@@ -140,9 +160,17 @@ export function AdminComplaintModal({
         <form onSubmit={handleSaveDetails}>
           <div className="admin-modal-header">
             <div style={{ minWidth: 0 }}>
-              <span className="admin-eyebrow">
-                {formatTicketId(complaint.complaintID)} · Complaint details
-              </span>
+              <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap", marginBottom: "4px" }}>
+                <span className="admin-eyebrow" style={{ marginBottom: 0 }}>
+                  {formatTicketId(complaint.complaintID)} · Complaint details
+                </span>
+                <UrgencyBadge
+                  complaintStatus={complaint.complaintStatus}
+                  complaintDate={complaint.complaintDate}
+                  staffID={complaint.staffID}
+                  showAge
+                />
+              </div>
               <h2
                 id="admin-modal-title"
                 style={{
@@ -275,12 +303,24 @@ export function AdminComplaintModal({
                   <option value="">
                     {complaint.staffID ? "Select Staff" : "Unassigned"}
                   </option>
-                  {staffAccounts.map((st) => (
+                  {currentStaffDeactivated && complaint.staffID && (
+                    <option value={complaint.staffID} disabled>
+                      {complaint.staffName ?? "Assigned Staff"} (Deactivated ·
+                      Historical)
+                    </option>
+                  )}
+                  {activeStaffAccounts.map((st) => (
                     <option key={st.id} value={st.id}>
                       {st.fullName} ({st.department ?? "Staff"})
                     </option>
                   ))}
                 </select>
+                {currentStaffDeactivated && (
+                  <small style={{ display: "block", marginTop: "6px", color: "#b45309" }}>
+                    The currently assigned Staff account is deactivated. Select
+                    an active Staff member to reassign this complaint.
+                  </small>
+                )}
               </div>
 
               <div className="form-group" style={{ marginBottom: 0 }}>

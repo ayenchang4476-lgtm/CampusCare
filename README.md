@@ -11,28 +11,29 @@ Designed around the **Lunar Brand Palette**:
 ## Portals & Features
 
 ### 1. Authentication (`/login`, `/auth/callback`)
-- **Supabase Auth** sign-in (email & password) and **Google OAuth** callback handling.
-- **Public Student Registration** with automatic server-side profile provisioning (`handle_new_user` trigger) and email-confirmation UX.
-- **Server-side RBAC Middleware (`src/middleware.ts`)** validating sessions via `@supabase/ssr` (`auth.getUser()`), isolating `/student`, `/staff`, and `/admin` by role, and redirecting unauthenticated visitors to `/login`.
+- **Supabase Auth** sign-in (email & password) and **Google OAuth** callback handling with orphaned-session cleanup and deactivated-account blocking.
+- **Hardened Public Student Registration (`POST /api/auth/register`)** enforcing mandatory Full Name, Student ID (NIM), Faculty, Study Program, valid email, and strong passwords (8+ chars, uppercase, lowercase, number, and symbol) on both client and server, with automatic Student-only provisioning (`handle_new_user` trigger) and email-confirmation UX.
+- **Server-side RBAC Middleware (`src/middleware.ts`)** validating sessions via `@supabase/ssr` (`auth.getUser()`), cutting off deactivated/banned accounts immediately, isolating `/student`, `/staff`, and `/admin` by role (with read-only Admin Preview support), and redirecting unauthenticated visitors to `/login`.
 
 ### 2. Student Portal (`/student`)
-- **Home Overview:** Live complaint activity KPIs, quick action banner, recent reports, and a 4-step complaint handling workflow.
+- **Home Overview:** Live complaint activity KPIs, quick action banner, recent reports, incomplete-profile reminder, and a 4-step complaint handling workflow.
 - **Submit Complaint:** Category and campus location selectors loaded from Supabase, plus drag-and-drop / keyboard-accessible evidence uploads (JPEG, PNG, WEBP, PDF up to 10 MB) stored in a private Supabase Storage bucket.
 - **History & Status:** Filter by status (`Pending`, `In Progress`, `Resolved`, `Rejected`) and search by title, location, or ticket ID.
 - **Complaint Detail & Feedback:** 3-stage progress tracker, status/progress update timeline, signed-URL evidence gallery (images with lightbox + PDF document cards), and 1–5 star satisfaction feedback for resolved tickets.
-- **Student Profile:** Edit full name, Student ID (NIM), faculty, and study program via `update_my_profile` RPC, and update account password.
+- **Student Profile:** Edit mandatory full name, Student ID (NIM), faculty, and study program via server-validated `PATCH /api/profile` (`update_my_profile` RPC), and update account password with live `PasswordRequirements` validation (`POST /api/auth/password`).
 
 ### 3. Staff Portal (`/staff`)
-- **Overview:** Assigned workload KPIs (`Assigned Total`, `Pending Start`, `In Progress`, `Resolved`), recent assigned tickets, and staff rating summary.
-- **Assigned Queue:** Status filter tabs and ticket search scoped strictly to complaints assigned to the signed-in staff member.
+- **Overview:** Assigned workload KPIs (`Assigned Total`, `Pending Start`, `In Progress`, `Resolved`), collapsible urgency-prioritized recent assigned tickets with `UrgencyBadge` indicators, and staff rating summary.
+- **Assigned Queue:** Status and urgency filter controls plus ticket search scoped strictly to complaints assigned to the signed-in staff member.
 - **Resolution & Updates:** Update complaint status, post progress notes to `complaint_updates`, attach resolution proof (validated image/PDF up to 10 MB), and review attached evidence.
 - **Student Feedback:** View student ratings and reviews on resolved tickets.
-- **Staff Profile:** Update full name, role title, department (via `update_my_profile` RPC), and password.
+- **Staff Profile:** Update full name, role title, department via server-validated `PATCH /api/profile`, and update strong passwords via `POST /api/auth/password`.
 
 ### 4. Admin Portal (`/admin`)
-- **Dashboard:** Campus-wide KPIs, recent submissions, oldest-first "Needs your attention" queue, and resolution pipeline breakdown.
-- **Complaints Management:** Search (with `/` keyboard shortcut), status/category/staff filters (with dismissible active staff filter chip), sorting, pagination, formula-safe CSV export, and detail modal to assign staff via `assign_complaint` RPC, update status, add notes, inspect evidence/history, or delete complaints/feedback.
-- **Staff Management:** Workload overview cards per staff member with 1-click filtered complaint views.
+- **Dashboard:** Campus-wide KPIs, collapsible sections (`CollapsibleSection`), SLA/age-based `UrgencyBadge` indicators, recent submissions, urgency-prioritized "Needs your attention" queue, and resolution pipeline breakdown.
+- **Complaints Management:** Search (with `/` keyboard shortcut), status/category/urgency/staff filters (with dismissible active staff filter chip), sorting (including Most Urgent), pagination, formula-safe CSV export, and detail modal to assign **active** Staff via `assign_complaint` RPC (deactivated Staff are excluded in both UI and Postgres), update status, add notes, inspect evidence/history, or delete complaints/feedback.
+- **Staff Account Management (`/api/admin/staff*`):** Server-only Admin CRUD to create Staff accounts (with secure temporary password generator), edit Staff details, and deactivate/reactivate Staff via Supabase Auth ban (never deleting Staff so complaint/update/evidence history remains intact), alongside workload metrics and 1-click filtered complaint views.
+- **Read-Only Portal Preview (`AdminPreviewBar`):** Inspect `/student` and `/staff` portals in read-only mode directly from the Admin sidebar or profile directory.
 - **Categories & Locations Catalog:** Create, edit, activate/deactivate, and delete `complaint_categories` and `complaint_locations`.
 - **Reports:** Resolution rate, status distribution, leading/tied category breakdown, and top campus locations.
 - **Profile & Users:** Update admin name/password and view registered profiles under Admin RLS.
@@ -49,10 +50,20 @@ Designed around the **Lunar Brand Palette**:
 
 ---
 
+## Account Roles & Security Guarantees
+
+| Role | How Account Is Created | Key Responsibilities & Boundaries |
+| --- | --- | --- |
+| **IT / Developer** | Infrastructure / Supabase operator | Provisions the initial **Admin** account via `scripts/provision-admin.mjs`, manages server-only secrets (`SUPABASE_SERVICE_ROLE_KEY`), and maintains schema/RLS/deployment security. |
+| **Admin** (`admin`) | Provisioned by IT / Developer only (never via public registration) | Triages all complaints, assigns complaints to **active** Staff via `assign_complaint()`, manages categories/locations, and manages **Staff** accounts (create, edit, deactivate/reactivate) via `/admin` without direct database access. |
+| **Staff** (`staff`) | Provisioned by an authenticated **Admin** through `/admin` → Staff | Works on assigned complaints, posts progress notes (`complaint_updates`), uploads resolution proof, and views student feedback. Cannot self-register or manage accounts. |
+| **Student** (`student`) | Public self-registration via `/login` (`POST /api/auth/register`) | Automatically receives the `student` role via `on_auth_user_created` (`public.handle_new_user()`). Must provide Full Name, NIM, Faculty, Study Program, Email, and a strong password. |
+
 ## Security & Resilience Highlights
 
-- **Strict RLS & Zero Anon Table Access:** All 8 tables (`roles`, `profiles`, `complaint_categories`, `complaint_locations`, `complaints`, `evidences`, `complaint_updates`, `feedback`) enforce least-privilege `authenticated` policies.
-- **Server-Side Session & Role Enforcement:** `src/middleware.ts` checks `supabase.auth.getUser()` and resolves roles from `profiles` + `roles` on every protected route request.
+- **Strict RLS & Zero Anon Table/RPC Access:** All 8 tables (`roles`, `profiles`, `complaint_categories`, `complaint_locations`, `complaints`, `evidences`, `complaint_updates`, `feedback`) enforce least-privilege `authenticated` policies, and privileged RPCs revoke `PUBLIC`/`anon` `EXECUTE`.
+- **Database + Application Deactivated Staff Protection:** Staff accounts are deactivated via Supabase Auth `banned_until` (never deleted, preserving historical records). Deactivated accounts are cut off in `src/middleware.ts`, `/auth/callback`, and `src/store.tsx`, filtered out of Admin assignment UI, and rejected directly at the database level inside `public.assign_complaint()`.
+- **Server-Only Privileged Key:** `SUPABASE_SERVICE_ROLE_KEY` is strictly restricted to server-only code (`src/lib/supabase/admin.ts`, `src/app/api/admin/staff/**`, `scripts/provision-admin.mjs`) and never prefixed with `NEXT_PUBLIC_`.
 - **Private Evidence Storage:** Uploads validate MIME type & 10 MB limit, clean up orphaned files if DB metadata inserts fail, and render through 1-hour signed URLs with URL scheme validation.
 - **Hardened Exports & Headers:** Admin CSV exports neutralize spreadsheet formula prefixes (`=`, `+`, `-`, `@`, tab/newline), and `next.config.ts` serves `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, and `Permissions-Policy`.
 - **Error Recovery:** Dedicated `src/app/error.tsx` and `src/app/not-found.tsx` boundaries.
@@ -85,11 +96,34 @@ cp .env.example .env.local
 NEXT_PUBLIC_SUPABASE_URL=https://your-project-id.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-public-key
 NEXT_PUBLIC_SUPABASE_STORAGE_BUCKET=complaint-evidence
+
+# Server-only secret — NEVER prefix with NEXT_PUBLIC_ and NEVER commit .env.local
+SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
 ```
 
-Never commit `.env.local` or place a `service_role` key in client code.
+Never commit `.env.local` or place a `service_role` key in client code. In Vercel Production, configure `SUPABASE_SERVICE_ROLE_KEY` strictly as a server environment variable.
 
-### 3. Run Locally
+### 3. IT / Developer: Provision the Initial Admin Account
+
+Admin accounts cannot be created via public registration. IT / Developer provisions the initial Admin account from a secured terminal using the server-only CLI:
+
+1. Verify environment configuration and existing Admin count (read-only):
+
+```bash
+node scripts/provision-admin.mjs --check
+```
+
+2. Provision the initial Admin account (prompts for a strong password with hidden input, or reads `ADMIN_INITIAL_PASSWORD` from the terminal environment — CLI `--password` flags are rejected):
+
+```bash
+node scripts/provision-admin.mjs --email admin@campus.ac.id --name "CampusCare Administrator"
+```
+
+- Dynamically looks up the `admin` role ID from `public.roles` (no hardcoded role IDs).
+- Refuses to create additional Admins unless `--allow-additional` is explicitly passed.
+- Automatically rolls back the newly created Auth user if assigning the `admin` role fails.
+
+### 4. Run Locally
 
 ```bash
 npm run dev
@@ -115,28 +149,40 @@ Open [http://localhost:3000](http://localhost:3000) (unauthenticated visitors re
 
 ```text
 CampusCare/
-├── .env.example                      # Environment variable template
+├── .env.example                      # Environment variable template (public + server-only docs)
 ├── eslint.config.mjs                 # ESLint 9 flat config (Next.js + TypeScript)
 ├── next.config.ts                    # Next.js config, redirects, and security headers
+├── scripts/
+│   └── provision-admin.mjs           # Server-only IT/Developer initial Admin provisioning CLI
 ├── supabase/
 │   └── schema.sql                    # 8-table least-privilege Supabase Auth + RLS schema
 └── src/
-    ├── middleware.ts                 # Server-side Supabase Auth & RBAC route guard
+    ├── middleware.ts                 # Server-side Supabase Auth, ban cutoff & RBAC route guard
     ├── store.tsx                     # Memoized CampusCare React Context provider
     ├── types/
     │   └── campuscare.ts             # Domain types & status helpers
     ├── lib/
     │   ├── formatters.ts             # Ticket/date formatters, STATUS_COLORS, safe CSV export
+    │   ├── complaints/
+    │   │   └── urgency.ts            # Deterministic SLA/age complaint urgency calculator
     │   ├── auth/
     │   │   ├── profile.ts            # Authenticated profile & role loader
-    │   │   └── roles.ts              # Role normalization & portal path mapping
+    │   │   ├── require-admin.ts      # Server-side Admin authorization guard
+    │   │   ├── roles.ts              # Role normalization, portal paths & ban checks
+    │   │   └── validation.ts         # Shared client/server profile & strong password validators
     │   └── supabase/
+    │       ├── admin.ts              # Server-only Supabase Admin client (SUPABASE_SERVICE_ROLE_KEY)
     │       ├── config.ts             # Normalized public env configuration
     │       ├── client.ts             # Lazy browser Supabase client
     │       ├── server.ts             # Server Supabase client (@supabase/ssr cookies)
     │       └── campuscare.ts         # Scoped Supabase CRUD, RPC, & private Storage helpers
     ├── components/
+    │   ├── AdminPreviewBar.tsx       # Read-only Admin preview switcher for Student/Staff portals
+    │   ├── AdminStaffManager.tsx     # Admin Staff account CRUD, edit & deactivation manager
+    │   ├── CollapsibleSection.tsx    # Collapsible dashboard/portal panels
     │   ├── ComplaintDetailsShared.tsx
+    │   ├── PasswordRequirements.tsx  # Live strong-password checklist
+    │   ├── UrgencyBadge.tsx          # SLA/age urgency indicator badge
     │   ├── ui/                       # StatusBadge, FlashBanner, Footer, PortalNavbar, ChangePasswordCard, EvidenceLightbox, Icons
     │   ├── student/                  # StudentHomeView, StudentCreateView, StudentHistoryView, StudentDetailView, StudentProfileView
     │   ├── staff/                    # StaffOverviewView, StaffAssignedView, StaffDetailView, StaffFeedbackView, StaffProfileView
@@ -148,6 +194,11 @@ CampusCare/
         ├── not-found.tsx             # Branded 404 page
         ├── login/page.tsx
         ├── auth/callback/route.ts    # OAuth & email confirmation callback
+        ├── api/
+        │   ├── admin/staff/          # Admin-only server Staff CRUD & ban/reactivate APIs
+        │   ├── auth/register/        # Server-validated Student registration API
+        │   ├── auth/password/        # Server-validated strong password update API
+        │   └── profile/              # Server-validated profile update API (via RPC)
         ├── student/page.tsx
         ├── staff/page.tsx
         └── admin/page.tsx

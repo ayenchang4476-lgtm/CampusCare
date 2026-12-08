@@ -6,6 +6,8 @@ import {
   formatTicketId,
   STATUS_COLORS,
 } from "@/lib/formatters";
+import { CollapsibleSection } from "@/components/CollapsibleSection";
+import { UrgencyBadge } from "@/components/UrgencyBadge";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import {
   COMPLAINT_STATUS_OPTIONS,
@@ -148,12 +150,10 @@ export function AdminDashboardTab({
       </div>
 
       <div className="admin-two-col">
-        <section className="admin-panel">
-          <div className="admin-panel-head">
-            <div>
-              <h2>Recent complaints</h2>
-              <p>The latest submissions across campus</p>
-            </div>
+        <CollapsibleSection
+          title="Recent complaints"
+          subtitle="The latest submissions across campus"
+          headerActions={
             <button
               type="button"
               className="btn btn-secondary btn-sm"
@@ -161,12 +161,14 @@ export function AdminDashboardTab({
             >
               View all →
             </button>
-          </div>
+          }
+        >
           <div style={{ overflowX: "auto" }}>
             <table className="admin-table">
               <thead>
                 <tr>
                   <th>Complaint</th>
+                  <th>Urgency</th>
                   <th>Status</th>
                   <th></th>
                 </tr>
@@ -175,7 +177,7 @@ export function AdminDashboardTab({
                 {allComplaints.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={3}
+                      colSpan={4}
                       style={{
                         textAlign: "center",
                         padding: "32px 16px",
@@ -199,6 +201,13 @@ export function AdminDashboardTab({
                         </small>
                       </td>
                       <td>
+                        <UrgencyBadge
+                          complaintStatus={c.complaintStatus}
+                          complaintDate={c.complaintDate}
+                          staffID={c.staffID}
+                        />
+                      </td>
+                      <td>
                         <StatusBadge status={c.complaintStatus} />
                       </td>
                       <td style={{ textAlign: "right" }}>
@@ -217,18 +226,17 @@ export function AdminDashboardTab({
               </tbody>
             </table>
           </div>
-        </section>
+        </CollapsibleSection>
 
-        <section className="admin-panel">
-          <div className="admin-panel-head">
-            <div>
-              <h2>Needs your attention</h2>
-              <p>Oldest pending submissions first</p>
-            </div>
+        <CollapsibleSection
+          title="Needs your attention"
+          subtitle="Highest urgency & oldest pending submissions first"
+          badge={
             <span className="status-badge badge-pending">
               {pendingCount} pending
             </span>
-          </div>
+          }
+        >
           <div className="admin-attention-list">
             {attentionList.length === 0 ? (
               <p
@@ -247,6 +255,7 @@ export function AdminDashboardTab({
                     style={{
                       display: "flex",
                       justifyContent: "space-between",
+                      alignItems: "center",
                       gap: "8px",
                       flexWrap: "wrap",
                       fontSize: "12px",
@@ -254,8 +263,16 @@ export function AdminDashboardTab({
                       marginBottom: "6px",
                     }}
                   >
-                    <span>{formatTicketId(c.complaintID)}</span>
-                    <span>{formatShortDate(c.complaintDate)}</span>
+                    <span>
+                      {formatTicketId(c.complaintID)} ·{" "}
+                      {formatShortDate(c.complaintDate)}
+                    </span>
+                    <UrgencyBadge
+                      complaintStatus={c.complaintStatus}
+                      complaintDate={c.complaintDate}
+                      staffID={c.staffID}
+                      showAge
+                    />
                   </div>
                   <strong
                     style={{
@@ -293,20 +310,20 @@ export function AdminDashboardTab({
               ))
             )}
           </div>
-        </section>
+        </CollapsibleSection>
       </div>
 
-      <section className="admin-panel">
-        <div className="admin-panel-head">
-          <div>
-            <h2>Resolution pipeline</h2>
-            <p>Every complaint, from submission to solution</p>
-          </div>
-          <span style={{ fontSize: "13px", color: "#7A8499" }}>
+      <CollapsibleSection
+        title="Resolution pipeline"
+        subtitle="Every complaint, from submission to solution"
+        badge={
+          <span style={{ fontSize: "13px", color: "#7A8499", fontWeight: 500 }}>
             {totalCount} total
           </span>
-        </div>
-        <div style={{ padding: "26px" }}>
+        }
+        bodyStyle={{ padding: "26px" }}
+      >
+        <div>
           <div className="admin-segment-track">
             {COMPLAINT_STATUS_OPTIONS.map((st) => {
               const cnt = countStatus(st);
@@ -366,7 +383,7 @@ export function AdminDashboardTab({
             })}
           </div>
         </div>
-      </section>
+      </CollapsibleSection>
     </>
   );
 }

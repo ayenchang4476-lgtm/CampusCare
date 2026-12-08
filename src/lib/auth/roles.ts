@@ -27,3 +27,16 @@ export function normalizeRoleName(
 export function getPortalPathForRole(roleName: UserRoleName): string {
   return ROLE_PORTAL_PATHS[roleName];
 }
+
+/**
+ * Returns true when a Supabase Auth user object has an active ban (`banned_until` in the future).
+ */
+export function isAuthUserBanned(
+  user: { banned_until?: string | null } | null | undefined
+): boolean {
+  const bannedUntil = user?.banned_until;
+  if (!bannedUntil) return false;
+  const bannedMs = new Date(bannedUntil).getTime();
+  if (Number.isNaN(bannedMs)) return false;
+  return bannedMs > Date.now();
+}
