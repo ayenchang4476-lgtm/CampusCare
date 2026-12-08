@@ -1,6 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { getPortalPathForRole, normalizeRoleName } from "@/lib/auth/roles";
+import {
+  getPortalPathForRole,
+  isAuthUserBanned,
+  normalizeRoleName,
+} from "@/lib/auth/roles";
 
 function redirectRelative(pathWithQuery: string): NextResponse {
   // Use a relative Location so redirects always stay on the browser's current
@@ -45,6 +49,11 @@ export async function GET(request: NextRequest) {
     return redirectToLogin("oauth_failed");
   }
 
+  if (isAuthUserBanned(data.user as { banned_until?: string | null })) {
+    await supabase.auth.signOut().catch(() => undefined);
+    return redirectToLogin("account_deactivated");
+  }
+
   const { data: profile, error: profileError } = await supabase
     .from("profiles")
     .select("id, role_id")
@@ -52,7 +61,7 @@ export async function GET(request: NextRequest) {
     .maybeSingle();
 
   if (profileError || !profile) {
-    await supabase.auth.signOut();
+    await supabase.auth.signOut().catch(() => undefined);
     return redirectToLogin("profile_missing");
   }
 
@@ -67,7 +76,7 @@ export async function GET(request: NextRequest) {
     : null;
 
   if (!roleName) {
-    await supabase.auth.signOut();
+    await supabase.auth.signOut().catch(() => undefined);
     return redirectToLogin("role_invalid");
   }
 

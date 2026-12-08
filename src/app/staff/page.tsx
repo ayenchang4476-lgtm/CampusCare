@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
-import { useCampusCare } from "@/store";
-import { getPortalPathForRole } from "@/lib/auth/roles";
+import React, { Suspense, useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useCampusCare, type AuthenticatedProfile } from "@/store";
+import { getPortalPathForRole, normalizeRoleName } from "@/lib/auth/roles";
+import { AdminPreviewBar } from "@/components/AdminPreviewBar";
 import { FlashBanner } from "@/components/ui/FlashBanner";
 import { Footer } from "@/components/ui/Footer";
 import { WrenchBrandIcon } from "@/components/ui/Icons";
@@ -21,17 +22,18 @@ import {
 } from "@/components/staff/StaffFeedbackView";
 import { StaffProfileView } from "@/components/staff/StaffProfileView";
 
-export default function StaffPortalPage() {
+function StaffPortalContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const {
     isReady,
     dataLoading,
     currentUser,
     allComplaints,
+    allProfiles,
     updateProfile,
     updatePassword,
     staffUpdateComplaint,
-    getAnyComplaintById,
     logout,
     setFlash,
   } = useCampusCare();
@@ -40,7 +42,59 @@ export default function StaffPortalPage() {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [lightbox, setLightbox] = useState<string | null>(null);
 
-  const activeStaff = currentUser?.roleName === "staff" ? currentUser : null;
+  const isAdminPreview = currentUser?.roleName === "admin";
+  const requestedUserId = searchParams.get("as");
+
+  const staffProfiles = useMemo(
+    () =>
+      allProfiles.filter((p) => normalizeRoleName(null, p.role_id) === "staff"),
+    [allProfiles]
+  );
+
+  const previewStaffProfile = useMemo(() => {
+    if (!isAdminPreview) return null;
+    if (requestedUserId) {
+      const exact = staffProfiles.find((p) => p.id === requestedUserId);
+      if (exact) return exact;
+    }
+    return staffProfiles[0] ?? null;
+  }, [isAdminPreview, requestedUserId, staffProfiles]);
+
+  const activeStaff = useMemo<AuthenticatedProfile | null>(() => {
+    if (!currentUser) return null;
+    if (currentUser.roleName === "staff") return currentUser;
+    if (currentUser.roleName === "admin") {
+      if (previewStaffProfile) {
+        return {
+          id: previewStaffProfile.id,
+          userName: previewStaffProfile.full_name?.trim() || "Staff Member",
+          userEmail: "Staff Account (Admin Preview)",
+          roleID: previewStaffProfile.role_id,
+          roleName: "staff",
+          studentNim: previewStaffProfile.student_nim,
+          staffTitle: previewStaffProfile.staff_title,
+          department: previewStaffProfile.department,
+          faculty: previewStaffProfile.faculty,
+          studyProgram: previewStaffProfile.study_program,
+          createdAt: previewStaffProfile.created_at,
+        };
+      }
+      return {
+        id: "",
+        userName: "Staff Preview",
+        userEmail: "No staff accounts found",
+        roleID: 2,
+        roleName: "staff",
+        studentNim: null,
+        staffTitle: null,
+        department: null,
+        faculty: null,
+        studyProgram: null,
+        createdAt: "",
+      };
+    }
+    return null;
+  }, [currentUser, previewStaffProfile]);
 
   useEffect(() => {
     if (!isReady) return;
@@ -48,14 +102,14 @@ export default function StaffPortalPage() {
       router.replace("/login");
       return;
     }
-    if (currentUser.roleName !== "staff") {
+    if (currentUser.roleName !== "staff" && currentUser.roleName !== "admin") {
       router.replace(getPortalPathForRole(currentUser.roleName));
     }
   }, [isReady, currentUser, router]);
 
   const staffComplaints = useMemo(
     () =>
-      activeStaff
+      activeStaff?.id
         ? allComplaints.filter((c) => c.staffID === activeStaff.id)
         : [],
     [allComplaints, activeStaff]
@@ -85,7 +139,12 @@ export default function StaffPortalPage() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  if (!isReady || !activeStaff) {
+  if (
+    !isReady ||
+    !currentUser ||
+    !activeStaff ||
+    (currentUser.roleName !== "staff" && currentUser.roleName !== "admin")
+  ) {
     return (
       <div className="loading-screen">Loading CampusCare Staff Portal...</div>
     );
@@ -93,10 +152,26 @@ export default function StaffPortalPage() {
 
   const firstName = activeStaff.userName.split(" ")[0] || "Staff";
   const initial = firstName.charAt(0).toUpperCase();
-  const selected = selectedId ? getAnyComplaintById(selectedId) : null;
+  const selected = selectedId
+    ? staffComplaints.find((c) => c.complaintID === selectedId) ?? null
+    : null;
 
   return (
     <>
+      {isAdminPreview && (
+        <AdminPreviewBar
+          portalType="staff"
+          profiles={staffProfiles}
+          selectedUserId={previewStaffProfile?.id ?? null}
+          onSelectUser={(userId) => {
+            setSelectedId(null);
+            if (view === "detail") setView("overview");
+            router.replace(`/staff?as=${encodeURIComponent(userId)}`);
+          }}
+          adminName={currentUser.userName}
+        />
+      )}
+
       <PortalNavbar
         subtitle="Staff Operations"
         navAriaLabel="Staff navigation"
@@ -150,6 +225,7 @@ export default function StaffPortalPage() {
         {view === "detail" && (
           <StaffDetailView
             selected={selected}
+            isAdminPreview={isAdminPreview}
             onStaffUpdate={staffUpdateComplaint}
             onFlash={setFlash}
             onPreviewImage={setLightbox}
@@ -169,6 +245,7 @@ export default function StaffPortalPage() {
           <StaffProfileView
             activeStaff={activeStaff}
             initial={initial}
+            isAdminPreview={isAdminPreview}
             onUpdateProfile={updateProfile}
             onUpdatePassword={updatePassword}
             onFlash={setFlash}
@@ -180,5 +257,17 @@ export default function StaffPortalPage() {
       <EvidenceLightbox imageUrl={lightbox} onClose={() => setLightbox(null)} />
       <Footer />
     </>
+  );
+}
+
+export default function StaffPortalPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="loading-screen">Loading CampusCare Staff Portal...</div>
+      }
+    >
+      <StaffPortalContent />
+    </Suspense>
   );
 }

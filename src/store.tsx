@@ -18,7 +18,19 @@ import {
   SUPABASE_BUCKET,
 } from "@/lib/supabase/client";
 import { fetchAuthenticatedProfile } from "@/lib/auth/profile";
-import { getPortalPathForRole, type UserRoleName } from "@/lib/auth/roles";
+import {
+  getPortalPathForRole,
+  isAuthUserBanned,
+  type UserRoleName,
+} from "@/lib/auth/roles";
+import {
+  isStudentProfileComplete,
+  validateEmailAddress,
+  validateRequiredText,
+  validateStaffProfileFields,
+  validateStrongPassword,
+  validateStudentProfileFields,
+} from "@/lib/auth/validation";
 import {
   createSignedEvidenceUrl,
   createStudentComplaint,
@@ -31,7 +43,6 @@ import {
   saveAdminLocation,
   submitStudentFeedback,
   updateAdminComplaint,
-  updateMyProfileRpc,
   updateStaffComplaint,
 } from "@/lib/supabase/campuscare";
 import {
@@ -108,7 +119,9 @@ interface CampusCareContextType {
   loginWithGoogle: () => Promise<{ ok: boolean; error?: string }>;
   register: (payload: {
     userName: string;
-    studentNim?: string;
+    studentNim: string;
+    faculty: string;
+    studyProgram: string;
     userEmail: string;
     userPassword: string;
   }) => Promise<RegisterResult>;
@@ -186,6 +199,9 @@ function mapLoginError(message: string): string {
   }
   if (normalized.includes("email not confirmed")) {
     return "Please confirm your email address before signing in. Check your inbox for the verification link.";
+  }
+  if (normalized.includes("user is banned") || normalized.includes("banned")) {
+    return "This account has been deactivated. Please contact a CampusCare administrator.";
   }
   return message || "Unable to sign in. Please try again.";
 }
@@ -281,6 +297,15 @@ export function CampusCareProvider({
           return;
         }
 
+        if (isAuthUserBanned(session.user as { banned_until?: string | null })) {
+          await client.auth.signOut().catch(() => undefined);
+          if (!active) return;
+          setCurrentUser(null);
+          clearPortalData();
+          setIsReady(true);
+          return;
+        }
+
         const profileRes = await fetchAuthenticatedProfile(
           client,
           session.user
@@ -325,6 +350,16 @@ export function CampusCareProvider({
         event === "USER_UPDATED"
       ) {
         void (async () => {
+          if (
+            isAuthUserBanned(session.user as { banned_until?: string | null })
+          ) {
+            await client.auth.signOut().catch(() => undefined);
+            if (!active) return;
+            setCurrentUser(null);
+            clearPortalData();
+            setIsReady(true);
+            return;
+          }
           const profileRes = await fetchAuthenticatedProfile(
             client,
             session.user
@@ -408,6 +443,16 @@ export function CampusCareProvider({
         return { ok: false, error: "Sign in failed. Please try again." };
       }
 
+      if (isAuthUserBanned(data.user as { banned_until?: string | null })) {
+        await client.auth.signOut().catch(() => undefined);
+        setCurrentUser(null);
+        return {
+          ok: false,
+          error:
+            "This account has been deactivated. Please contact a CampusCare administrator.",
+        };
+      }
+
       const profileRes = await fetchAuthenticatedProfile(client, data.user);
       if (!profileRes.ok) {
         await client.auth.signOut();
@@ -415,17 +460,56 @@ export function CampusCareProvider({
         return { ok: false, error: profileRes.error };
       }
 
-      setCurrentUser(profileRes.user);
+      let resolvedUser = profileRes.user;
+
+      // Sync registration metadata to profile if a newly confirmed student signed in
+      // before profile fields were populated.
+      if (
+        resolvedUser.roleName === "student" &&
+        !isStudentProfileComplete(resolvedUser)
+      ) {
+        const meta = data.user.user_metadata ?? {};
+        const metaNim =
+          typeof meta.student_nim === "string" ? meta.student_nim.trim() : "";
+        const metaFaculty =
+          typeof meta.faculty === "string" ? meta.faculty.trim() : "";
+        const metaProgram =
+          typeof meta.study_program === "string"
+            ? meta.study_program.trim()
+            : "";
+
+        if (metaNim && metaFaculty && metaProgram) {
+          const syncRes = await fetch("/api/profile", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              userName: resolvedUser.userName,
+              studentNim: metaNim,
+              faculty: metaFaculty,
+              studyProgram: metaProgram,
+            }),
+          }).catch(() => null);
+          if (syncRes?.ok) {
+            const refreshed = await fetchAuthenticatedProfile(
+              client,
+              data.user
+            );
+            if (refreshed.ok) resolvedUser = refreshed.user;
+          }
+        }
+      }
+
+      setCurrentUser(resolvedUser);
       setFlash({
         type: "success",
-        text: `Welcome back, ${profileRes.user.userName}!`,
+        text: `Welcome back, ${resolvedUser.userName}!`,
       });
 
       return {
         ok: true,
-        roleID: profileRes.user.roleID,
-        roleName: profileRes.user.roleName,
-        redirectPath: getPortalPathForRole(profileRes.user.roleName),
+        roleID: resolvedUser.roleID,
+        roleName: resolvedUser.roleName,
+        redirectPath: getPortalPathForRole(resolvedUser.roleName),
       };
     },
     []
@@ -467,7 +551,9 @@ export function CampusCareProvider({
   const register = useCallback(
     async (payload: {
       userName: string;
-      studentNim?: string;
+      studentNim: string;
+      faculty: string;
+      studyProgram: string;
       userEmail: string;
       userPassword: string;
     }): Promise<RegisterResult> => {
@@ -480,74 +566,79 @@ export function CampusCareProvider({
         };
       }
 
-      const fullName = payload.userName.trim();
-      const studentNim = payload.studentNim?.trim() || undefined;
-      const email = payload.userEmail.trim().toLowerCase();
-      const password = payload.userPassword;
-
-      if (!fullName) {
-        return { ok: false, error: "Please enter your full name." };
-      }
-      if (!email) {
-        return { ok: false, error: "Please enter a valid email address." };
-      }
-      if (password.length < 6) {
-        return {
-          ok: false,
-          error: "Password must be at least 6 characters long.",
-        };
-      }
-
-      const emailRedirectTo =
-        typeof window !== "undefined"
-          ? `${window.location.origin}/auth/callback`
-          : undefined;
-
-      const { data, error } = await client.auth.signUp({
-        email,
-        password,
-        options: {
-          emailRedirectTo,
-          data: {
-            full_name: fullName,
-            ...(studentNim ? { student_nim: studentNim } : {}),
-          },
-        },
+      const profileCheck = validateStudentProfileFields({
+        fullName: payload.userName,
+        studentNim: payload.studentNim ?? "",
+        faculty: payload.faculty ?? "",
+        studyProgram: payload.studyProgram ?? "",
       });
-
-      if (error) {
-        return { ok: false, error: error.message };
+      if (!profileCheck.ok) {
+        return { ok: false, error: profileCheck.error };
       }
 
-      if (
-        data.user &&
-        Array.isArray(data.user.identities) &&
-        data.user.identities.length === 0
-      ) {
+      const emailCheck = validateEmailAddress(payload.userEmail);
+      if (!emailCheck.ok) {
+        return { ok: false, error: emailCheck.error };
+      }
+
+      const passwordCheck = validateStrongPassword(payload.userPassword);
+      if (!passwordCheck.ok) {
+        return { ok: false, error: passwordCheck.error };
+      }
+
+      let apiRes: Response;
+      try {
+        apiRes = await fetch("/api/auth/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            userName: profileCheck.values.fullName,
+            studentNim: profileCheck.values.studentNim,
+            faculty: profileCheck.values.faculty,
+            studyProgram: profileCheck.values.studyProgram,
+            userEmail: emailCheck.value,
+            userPassword: payload.userPassword,
+          }),
+        });
+      } catch {
         return {
           ok: false,
-          error:
-            "An account with this email already exists. Please sign in or check your inbox for confirmation.",
+          error: "Unable to reach the registration service. Please try again.",
         };
       }
 
-      if (!data.session) {
-        const confirmationText = `Account created for ${email}. Please check your email inbox and confirm your email address before signing in.`;
+      const json = (await apiRes.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        requiresEmailConfirmation?: boolean;
+        redirectPath?: string;
+        message?: string;
+      };
+
+      if (!apiRes.ok || !json.ok) {
+        return {
+          ok: false,
+          error: json.error || "Registration failed. Please try again.",
+        };
+      }
+
+      if (json.requiresEmailConfirmation) {
         return {
           ok: true,
           requiresEmailConfirmation: true,
-          message: confirmationText,
+          message:
+            json.message ??
+            `Account created for ${emailCheck.value}. Please check your email inbox and confirm your email address before signing in.`,
         };
       }
 
-      if (data.user) {
-        if (studentNim) {
-          await updateMyProfileRpc(client, {
-            fullName,
-            studentNim,
-          });
-        }
-        const profileRes = await fetchAuthenticatedProfile(client, data.user);
+      // Hydrate browser client from cookies written by /api/auth/register.
+      const {
+        data: { user },
+      } = await client.auth.getUser();
+
+      if (user) {
+        const profileRes = await fetchAuthenticatedProfile(client, user);
         if (profileRes.ok) {
           setCurrentUser(profileRes.user);
           setFlash({
@@ -557,16 +648,17 @@ export function CampusCareProvider({
           return {
             ok: true,
             requiresEmailConfirmation: false,
-            redirectPath: getPortalPathForRole(profileRes.user.roleName),
+            redirectPath:
+              json.redirectPath ??
+              getPortalPathForRole(profileRes.user.roleName),
           };
         }
       }
 
       return {
         ok: true,
-        requiresEmailConfirmation: true,
-        message:
-          "Registration succeeded. Please confirm your email if prompted, then sign in.",
+        requiresEmailConfirmation: false,
+        redirectPath: json.redirectPath ?? "/student",
       };
     },
     []
@@ -594,20 +686,60 @@ export function CampusCareProvider({
       const client = getSupabaseBrowserClient();
       if (!isSupabaseConfigured || !client || !currentUser) return false;
 
-      const isStudent = currentUser.roleName === "student";
-      const isStaff = currentUser.roleName === "staff";
+      if (currentUser.roleName === "student") {
+        const check = validateStudentProfileFields({
+          fullName: payload.userName,
+          studentNim: payload.studentNim,
+          faculty: payload.faculty,
+          studyProgram: payload.studyProgram,
+        });
+        if (!check.ok) {
+          setFlash({ type: "danger", text: check.error });
+          return false;
+        }
+      } else if (currentUser.roleName === "staff") {
+        const check = validateStaffProfileFields({
+          fullName: payload.userName,
+          staffTitle: payload.staffTitle,
+          department: payload.department,
+        });
+        if (!check.ok) {
+          setFlash({ type: "danger", text: check.error });
+          return false;
+        }
+      } else {
+        const check = validateRequiredText(payload.userName, "Full Name");
+        if (!check.ok) {
+          setFlash({ type: "danger", text: check.error });
+          return false;
+        }
+      }
 
-      const res = await updateMyProfileRpc(client, {
-        fullName: payload.userName,
-        studentNim: isStudent ? payload.studentNim : null,
-        faculty: isStudent ? payload.faculty : null,
-        studyProgram: isStudent ? payload.studyProgram : null,
-        staffTitle: isStaff ? payload.staffTitle : null,
-        department: isStaff ? payload.department : null,
-      });
+      let apiRes: Response;
+      try {
+        apiRes = await fetch("/api/profile", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+      } catch {
+        setFlash({
+          type: "danger",
+          text: "Unable to reach the profile update service. Please try again.",
+        });
+        return false;
+      }
 
-      if (!res.ok) {
-        setFlash({ type: "danger", text: res.error });
+      const json = (await apiRes.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+      };
+
+      if (!apiRes.ok || !json.ok) {
+        setFlash({
+          type: "danger",
+          text: json.error || "Unable to update profile.",
+        });
         return false;
       }
 
@@ -629,13 +761,41 @@ export function CampusCareProvider({
     async (newPassword: string) => {
       const client = getSupabaseBrowserClient();
       if (!isSupabaseConfigured || !client || !currentUser) return false;
-      const { error } = await client.auth.updateUser({
-        password: newPassword,
-      });
-      if (error) {
-        setFlash({ type: "danger", text: error.message });
+
+      const check = validateStrongPassword(newPassword);
+      if (!check.ok) {
+        setFlash({ type: "danger", text: check.error });
         return false;
       }
+
+      let apiRes: Response;
+      try {
+        apiRes = await fetch("/api/auth/password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ newPassword }),
+        });
+      } catch {
+        setFlash({
+          type: "danger",
+          text: "Unable to reach the password update service. Please try again.",
+        });
+        return false;
+      }
+
+      const json = (await apiRes.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+      };
+
+      if (!apiRes.ok || !json.ok) {
+        setFlash({
+          type: "danger",
+          text: json.error || "Unable to update password.",
+        });
+        return false;
+      }
+
       setFlash({ type: "success", text: "Password updated successfully!" });
       return true;
     },
@@ -653,6 +813,13 @@ export function CampusCareProvider({
       const client = getSupabaseBrowserClient();
       if (!isSupabaseConfigured || !client || !currentUser) {
         return { ok: false, error: "You must be signed in to submit." };
+      }
+      if (currentUser.roleName !== "student") {
+        return {
+          ok: false,
+          error:
+            "Only students can submit complaints. Admin Preview Mode is read-only.",
+        };
       }
 
       const res = await createStudentComplaint(client, {
@@ -694,6 +861,13 @@ export function CampusCareProvider({
       const client = getSupabaseBrowserClient();
       if (!isSupabaseConfigured || !client || !currentUser) {
         return { ok: false, error: "Not authenticated." };
+      }
+      if (currentUser.roleName !== "staff") {
+        return {
+          ok: false,
+          error:
+            "Only assigned staff can submit progress updates here. Admin Preview Mode is read-only.",
+        };
       }
       const target = allComplaints.find(
         (c) => c.complaintID === payload.complaintID
@@ -737,6 +911,9 @@ export function CampusCareProvider({
       if (!isSupabaseConfigured || !client || !currentUser) {
         return { ok: false, error: "Not authenticated." };
       }
+      if (currentUser.roleName !== "admin") {
+        return { ok: false, error: "Administrator access is required." };
+      }
       const target = allComplaints.find(
         (c) => c.complaintID === payload.complaintID
       );
@@ -773,6 +950,9 @@ export function CampusCareProvider({
       if (!isSupabaseConfigured || !client || !currentUser) {
         return { ok: false, error: "Not authenticated." };
       }
+      if (currentUser.roleName !== "admin") {
+        return { ok: false, error: "Administrator access is required." };
+      }
       const res = await deleteAdminComplaint(client, complaintID);
       if (!res.ok) {
         setFlash({ type: "danger", text: res.error });
@@ -793,6 +973,9 @@ export function CampusCareProvider({
       const client = getSupabaseBrowserClient();
       if (!isSupabaseConfigured || !client || !currentUser) {
         return { ok: false, error: "Not authenticated." };
+      }
+      if (currentUser.roleName !== "admin") {
+        return { ok: false, error: "Administrator access is required." };
       }
       const res = await deleteAdminFeedback(client, feedbackID);
       if (!res.ok) {
@@ -817,6 +1000,9 @@ export function CampusCareProvider({
       if (!isSupabaseConfigured || !client || !currentUser) {
         return { ok: false, error: "Not authenticated." };
       }
+      if (currentUser.roleName !== "admin") {
+        return { ok: false, error: "Administrator access is required." };
+      }
       const res = await saveAdminCategory(client, payload);
       if (!res.ok) return res;
       await refreshData();
@@ -834,6 +1020,9 @@ export function CampusCareProvider({
       const client = getSupabaseBrowserClient();
       if (!isSupabaseConfigured || !client || !currentUser) {
         return { ok: false, error: "Not authenticated." };
+      }
+      if (currentUser.roleName !== "admin") {
+        return { ok: false, error: "Administrator access is required." };
       }
       const res = await deleteAdminCategory(client, categoryId);
       if (!res.ok) return res;
@@ -855,6 +1044,9 @@ export function CampusCareProvider({
       if (!isSupabaseConfigured || !client || !currentUser) {
         return { ok: false, error: "Not authenticated." };
       }
+      if (currentUser.roleName !== "admin") {
+        return { ok: false, error: "Administrator access is required." };
+      }
       const res = await saveAdminLocation(client, payload);
       if (!res.ok) return res;
       await refreshData();
@@ -873,6 +1065,9 @@ export function CampusCareProvider({
       if (!isSupabaseConfigured || !client || !currentUser) {
         return { ok: false, error: "Not authenticated." };
       }
+      if (currentUser.roleName !== "admin") {
+        return { ok: false, error: "Administrator access is required." };
+      }
       const res = await deleteAdminLocation(client, locationId);
       if (!res.ok) return res;
       await refreshData();
@@ -887,6 +1082,13 @@ export function CampusCareProvider({
       const client = getSupabaseBrowserClient();
       if (!isSupabaseConfigured || !client || !currentUser) {
         return { ok: false, error: "Not authenticated." };
+      }
+      if (currentUser.roleName !== "student") {
+        return {
+          ok: false,
+          error:
+            "Only students can submit feedback. Admin Preview Mode is read-only.",
+        };
       }
       const res = await submitStudentFeedback(client, {
         complaintId: complaintID,

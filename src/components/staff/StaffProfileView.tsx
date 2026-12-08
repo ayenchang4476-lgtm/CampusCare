@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { ChangePasswordCard } from "@/components/ui/ChangePasswordCard";
+import { validateStaffProfileFields } from "@/lib/auth/validation";
 import type { FlashMessage } from "@/store";
 import type { AuthenticatedProfile } from "@/types/campuscare";
 import type { StaffView } from "./StaffOverviewView";
@@ -9,6 +10,7 @@ import type { StaffView } from "./StaffOverviewView";
 export function StaffProfileView({
   activeStaff,
   initial,
+  isAdminPreview = false,
   onUpdateProfile,
   onUpdatePassword,
   onFlash,
@@ -16,6 +18,7 @@ export function StaffProfileView({
 }: {
   activeStaff: AuthenticatedProfile;
   initial: string;
+  isAdminPreview?: boolean;
   onUpdateProfile: (payload: {
     userName: string;
     staffTitle?: string;
@@ -63,35 +66,54 @@ export function StaffProfileView({
             <h3 style={{ fontFamily: "var(--font-serif)", marginBottom: "16px" }}>
               Update Staff Profile
             </h3>
+            {isAdminPreview && (
+              <div
+                className="alert alert-info"
+                style={{ marginBottom: "16px", fontSize: "13px" }}
+              >
+                Admin Preview Mode is read-only. Profile editing and password
+                updates are disabled.
+              </div>
+            )}
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                if (savingProfile) return;
-                setSavingProfile(true);
-                await onUpdateProfile({
-                  userName: sName,
+                if (isAdminPreview || savingProfile) return;
+                const check = validateStaffProfileFields({
+                  fullName: sName,
                   staffTitle: sTitle,
                   department: sDept,
+                });
+                if (!check.ok) {
+                  onFlash({ type: "danger", text: check.error });
+                  return;
+                }
+                setSavingProfile(true);
+                await onUpdateProfile({
+                  userName: check.values.fullName,
+                  staffTitle: check.values.staffTitle,
+                  department: check.values.department,
                 });
                 setSavingProfile(false);
               }}
             >
               <div className="form-group">
                 <label className="form-label" htmlFor="staff-full-name">
-                  Full Name
+                  Full Name <span className="required-star">*</span>
                 </label>
                 <input
                   id="staff-full-name"
                   className="form-control"
                   value={sName}
                   onChange={(e) => setSName(e.target.value)}
+                  disabled={isAdminPreview}
                   required
                 />
               </div>
               <div className="form-grid-2">
                 <div className="form-group">
                   <label className="form-label" htmlFor="staff-role-title">
-                    Role Title
+                    Role Title <span className="required-star">*</span>
                   </label>
                   <input
                     id="staff-role-title"
@@ -99,11 +121,13 @@ export function StaffProfileView({
                     value={sTitle}
                     onChange={(e) => setSTitle(e.target.value)}
                     placeholder="e.g. Facilities Maintenance"
+                    disabled={isAdminPreview}
+                    required
                   />
                 </div>
                 <div className="form-group">
                   <label className="form-label" htmlFor="staff-department">
-                    Department
+                    Department <span className="required-star">*</span>
                   </label>
                   <input
                     id="staff-department"
@@ -111,24 +135,30 @@ export function StaffProfileView({
                     value={sDept}
                     onChange={(e) => setSDept(e.target.value)}
                     placeholder="e.g. Facilities"
+                    disabled={isAdminPreview}
+                    required
                   />
                 </div>
               </div>
-              <button
-                type="submit"
-                disabled={savingProfile}
-                className="btn btn-primary btn-sm"
-              >
-                {savingProfile ? "Saving..." : "Save Staff Profile"}
-              </button>
+              {!isAdminPreview && (
+                <button
+                  type="submit"
+                  disabled={savingProfile}
+                  className="btn btn-primary btn-sm"
+                >
+                  {savingProfile ? "Saving..." : "Save Staff Profile"}
+                </button>
+              )}
             </form>
           </div>
 
-          <ChangePasswordCard
-            idPrefix="staff"
-            onUpdatePassword={onUpdatePassword}
-            onFlash={onFlash}
-          />
+          {!isAdminPreview && (
+            <ChangePasswordCard
+              idPrefix="staff"
+              onUpdatePassword={onUpdatePassword}
+              onFlash={onFlash}
+            />
+          )}
         </div>
       </div>
     </div>

@@ -4,6 +4,12 @@ import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useCampusCare } from "@/store";
 import { getPortalPathForRole } from "@/lib/auth/roles";
+import {
+  validateEmailAddress,
+  validateStrongPassword,
+  validateStudentProfileFields,
+} from "@/lib/auth/validation";
+import { PasswordRequirements } from "@/components/PasswordRequirements";
 
 const QUERY_ERROR_MESSAGES: Record<string, string> = {
   supabase_not_configured:
@@ -16,6 +22,8 @@ const QUERY_ERROR_MESSAGES: Record<string, string> = {
     "Google sign-in was cancelled. You can try again or sign in with your campus email.",
   oauth_failed:
     "Unable to complete Google sign-in. Please verify Google OAuth is enabled and try again.",
+  account_deactivated:
+    "This account has been deactivated. Please contact a CampusCare administrator.",
 };
 
 function PasswordField({
@@ -127,6 +135,8 @@ export default function AuthPage() {
   // Register state
   const [regName, setRegName] = useState("");
   const [regNim, setRegNim] = useState("");
+  const [regFaculty, setRegFaculty] = useState("");
+  const [regProgram, setRegProgram] = useState("");
   const [regEmail, setRegEmail] = useState("");
   const [regPassword, setRegPassword] = useState("");
   const [showRegPassword, setShowRegPassword] = useState(false);
@@ -178,20 +188,36 @@ export default function AuthPage() {
     setError("");
     setConfirmationNotice("");
 
-    if (!regName.trim()) {
-      setError("Please enter your full name.");
+    const profileCheck = validateStudentProfileFields({
+      fullName: regName,
+      studentNim: regNim,
+      faculty: regFaculty,
+      studyProgram: regProgram,
+    });
+    if (!profileCheck.ok) {
+      setError(profileCheck.error);
       return;
     }
-    if (regPassword.length < 6) {
-      setError("Password must be at least 6 characters long.");
+
+    const emailCheck = validateEmailAddress(regEmail);
+    if (!emailCheck.ok) {
+      setError(emailCheck.error);
+      return;
+    }
+
+    const passwordCheck = validateStrongPassword(regPassword);
+    if (!passwordCheck.ok) {
+      setError(passwordCheck.error);
       return;
     }
 
     setSubmitting(true);
     const res = await register({
-      userName: regName,
-      studentNim: regNim,
-      userEmail: regEmail,
+      userName: profileCheck.values.fullName,
+      studentNim: profileCheck.values.studentNim,
+      faculty: profileCheck.values.faculty,
+      studyProgram: profileCheck.values.studyProgram,
+      userEmail: emailCheck.value,
       userPassword: regPassword,
     });
     setSubmitting(false);
@@ -201,13 +227,15 @@ export default function AuthPage() {
         clearFlash();
         setConfirmationNotice(
           res.message ??
-            `Confirmation email sent to ${regEmail.trim()}. Please verify your email address before signing in.`
+            `Confirmation email sent to ${emailCheck.value}. Please verify your email address before signing in.`
         );
-        setEmail(regEmail.trim().toLowerCase());
+        setEmail(emailCheck.value);
         setPassword("");
         setShowPassword(false);
         setRegName("");
         setRegNim("");
+        setRegFaculty("");
+        setRegProgram("");
         setRegEmail("");
         setRegPassword("");
         setShowRegPassword(false);
@@ -454,7 +482,7 @@ export default function AuthPage() {
           <form onSubmit={handleRegister}>
             <div className="form-group">
               <label className="form-label" htmlFor="reg_name">
-                Full Name
+                Full Name <span className="required-star">*</span>
               </label>
               <input
                 type="text"
@@ -470,16 +498,7 @@ export default function AuthPage() {
 
             <div className="form-group">
               <label className="form-label" htmlFor="reg_nim">
-                Student ID Number (NIM){" "}
-                <span
-                  style={{
-                    fontWeight: 400,
-                    color: "var(--color-slate)",
-                    fontSize: "12px",
-                  }}
-                >
-                  (Optional)
-                </span>
+                Student ID Number (NIM) <span className="required-star">*</span>
               </label>
               <input
                 type="text"
@@ -488,12 +507,45 @@ export default function AuthPage() {
                 placeholder="e.g. 2201010199"
                 value={regNim}
                 onChange={(e) => setRegNim(e.target.value)}
+                required
               />
+            </div>
+
+            <div className="form-grid-2">
+              <div className="form-group">
+                <label className="form-label" htmlFor="reg_faculty">
+                  Faculty <span className="required-star">*</span>
+                </label>
+                <input
+                  type="text"
+                  id="reg_faculty"
+                  className="form-control"
+                  placeholder="e.g. Information Technology & Science"
+                  value={regFaculty}
+                  onChange={(e) => setRegFaculty(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label" htmlFor="reg_program">
+                  Study Program <span className="required-star">*</span>
+                </label>
+                <input
+                  type="text"
+                  id="reg_program"
+                  className="form-control"
+                  placeholder="e.g. Information Systems"
+                  value={regProgram}
+                  onChange={(e) => setRegProgram(e.target.value)}
+                  required
+                />
+              </div>
             </div>
 
             <div className="form-group">
               <label className="form-label" htmlFor="reg_email">
-                Campus Email
+                Campus Email <span className="required-star">*</span>
               </label>
               <input
                 type="email"
@@ -508,16 +560,17 @@ export default function AuthPage() {
 
             <div className="form-group">
               <label className="form-label" htmlFor="reg_password">
-                Password
+                Password <span className="required-star">*</span>
               </label>
               <PasswordField
                 id="reg_password"
                 value={regPassword}
                 onChange={setRegPassword}
-                placeholder="Minimum 6 characters"
+                placeholder="Min 8 chars, upper, lower, number & symbol"
                 visible={showRegPassword}
                 onToggleVisibility={() => setShowRegPassword((prev) => !prev)}
               />
+              <PasswordRequirements password={regPassword} />
             </div>
 
             <div
@@ -528,8 +581,8 @@ export default function AuthPage() {
                 lineHeight: 1.5,
               }}
             >
-              Student registration creates a Student account. After registering,
-              please confirm your email address before signing in.
+              Public registration creates a Student account only. Staff accounts
+              are provisioned by a CampusCare Administrator.
             </div>
 
             <button

@@ -9,6 +9,11 @@ import {
   downloadCsv,
   formatTicketId,
 } from "@/lib/formatters";
+import {
+  getComplaintUrgency,
+  type ComplaintUrgencyLevel,
+} from "@/lib/complaints/urgency";
+import type { ManagedStaffRecord } from "@/components/AdminStaffManager";
 import { EvidenceLightbox } from "@/components/ui/EvidenceLightbox";
 import { AdminSidebar } from "@/components/admin/AdminSidebar";
 import { AdminTopbar } from "@/components/admin/AdminTopbar";
@@ -42,6 +47,7 @@ export default function AdminPortalPage() {
     flash,
     clearFlash,
     setFlash,
+    refreshData,
     logout,
     updateProfile,
     updatePassword,
@@ -61,16 +67,43 @@ export default function AdminPortalPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
+  const [urgencyFilter, setUrgencyFilter] = useState<
+    "all" | ComplaintUrgencyLevel
+  >("all");
   const [staffFilterId, setStaffFilterId] = useState<string | null>(null);
-  const [sortOrder, setSortOrder] = useState<"newest" | "oldest" | "title">(
-    "newest"
-  );
+  const [sortOrder, setSortOrder] = useState<
+    "newest" | "oldest" | "title" | "urgency"
+  >("newest");
   const [pageNumber, setPageNumber] = useState(1);
+  const [deactivatedStaffIds, setDeactivatedStaffIds] = useState<Set<string>>(
+    () => new Set()
+  );
 
   const [editingComplaintId, setEditingComplaintId] = useState<number | null>(
     null
   );
   const [lightbox, setLightbox] = useState<string | null>(null);
+
+  const syncDeactivatedStaffIds = useCallback((staffList: ManagedStaffRecord[]) => {
+    setDeactivatedStaffIds(
+      new Set(staffList.filter((s) => !s.isActive).map((s) => s.id))
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!isReady || !currentUser || currentUser.roleName !== "admin") return;
+    let active = true;
+    void fetch("/api/admin/staff")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json: { ok?: boolean; staff?: ManagedStaffRecord[] } | null) => {
+        if (!active || !json?.ok || !Array.isArray(json.staff)) return;
+        syncDeactivatedStaffIds(json.staff);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [isReady, currentUser, syncDeactivatedStaffIds]);
 
   useEffect(() => {
     if (!isReady) return;
@@ -164,14 +197,30 @@ export default function AdminPortalPage() {
         statusFilter === "all" || c.complaintStatus === statusFilter;
       const categoryMatch =
         categoryFilter === "all" || c.complaintCategory === categoryFilter;
+      const urgencyMatch =
+        urgencyFilter === "all" ||
+        getComplaintUrgency(c).level === urgencyFilter;
       const staffMatch = !staffFilterId || c.staffID === staffFilterId;
 
-      return text.includes(q) && statusMatch && categoryMatch && staffMatch;
+      return (
+        text.includes(q) &&
+        statusMatch &&
+        categoryMatch &&
+        urgencyMatch &&
+        staffMatch
+      );
     });
 
     return [...list].sort((a, b) => {
       if (sortOrder === "title") {
         return a.complaintTitle.localeCompare(b.complaintTitle);
+      }
+      if (sortOrder === "urgency") {
+        return (
+          getComplaintUrgency(b).weight - getComplaintUrgency(a).weight ||
+          new Date(a.complaintDate).getTime() -
+            new Date(b.complaintDate).getTime()
+        );
       }
       const order =
         new Date(a.complaintDate).getTime() -
@@ -183,6 +232,7 @@ export default function AdminPortalPage() {
     searchQuery,
     statusFilter,
     categoryFilter,
+    urgencyFilter,
     staffFilterId,
     sortOrder,
   ]);
@@ -203,8 +253,9 @@ export default function AdminPortalPage() {
         .filter((c) => c.complaintStatus === "pending")
         .sort(
           (a, b) =>
+            getComplaintUrgency(b).weight - getComplaintUrgency(a).weight ||
             new Date(a.complaintDate).getTime() -
-            new Date(b.complaintDate).getTime()
+              new Date(b.complaintDate).getTime()
         )
         .slice(0, 4),
     [allComplaints]
@@ -271,6 +322,7 @@ export default function AdminPortalPage() {
     setSearchQuery("");
     setStatusFilter("all");
     setCategoryFilter("all");
+    setUrgencyFilter("all");
     setStaffFilterId(null);
     setSortOrder("newest");
     setPageNumber(1);
@@ -395,6 +447,7 @@ export default function AdminPortalPage() {
               searchQuery={searchQuery}
               statusFilter={statusFilter}
               categoryFilter={categoryFilter}
+              urgencyFilter={urgencyFilter}
               sortOrder={sortOrder}
               staffFilterId={staffFilterId}
               activeStaffFilterName={activeStaffFilterName}
@@ -414,6 +467,10 @@ export default function AdminPortalPage() {
               }}
               onCategoryChange={(val) => {
                 setCategoryFilter(val);
+                setPageNumber(1);
+              }}
+              onUrgencyChange={(val) => {
+                setUrgencyFilter(val);
                 setPageNumber(1);
               }}
               onSortChange={setSortOrder}
@@ -436,6 +493,9 @@ export default function AdminPortalPage() {
                 setStaffFilterId(staffId);
                 setTab("complaints");
               }}
+              onRefreshStore={refreshData}
+              onStaffStatusChange={syncDeactivatedStaffIds}
+              onFlash={setFlash}
             />
           )}
 
@@ -479,6 +539,7 @@ export default function AdminPortalPage() {
       <AdminComplaintModal
         complaint={editingComplaint}
         staffAccounts={staffAccounts}
+        deactivatedStaffIds={deactivatedStaffIds}
         onClose={() => setEditingComplaintId(null)}
         onSave={adminUpdateComplaint}
         onDeleteComplaint={adminDeleteComplaint}

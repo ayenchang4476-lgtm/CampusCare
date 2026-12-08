@@ -2,6 +2,8 @@
 
 import React, { useState } from "react";
 import type { FlashMessage } from "@/store";
+import { validateStrongPassword } from "@/lib/auth/validation";
+import { PasswordRequirements } from "@/components/PasswordRequirements";
 
 export function ChangePasswordCard({
   onUpdatePassword,
@@ -21,10 +23,11 @@ export function ChangePasswordCard({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (saving) return;
-    if (newPass.length < 6) {
+    const pwCheck = validateStrongPassword(newPass);
+    if (!pwCheck.ok) {
       onFlash({
         type: "danger",
-        text: "Password must be at least 6 characters.",
+        text: pwCheck.error,
       });
       return;
     }
@@ -46,21 +49,22 @@ export function ChangePasswordCard({
       <div className="form-grid-2">
         <div className="form-group">
           <label className="form-label" htmlFor={`${idPrefix}-new-pass`}>
-            New Password
+            New Password <span className="required-star">*</span>
           </label>
           <input
             id={`${idPrefix}-new-pass`}
             type="password"
             className="form-control"
+            placeholder="Min 8 chars, upper, lower, number & symbol"
             value={newPass}
             onChange={(e) => setNewPass(e.target.value)}
-            minLength={6}
+            minLength={8}
             required
           />
         </div>
         <div className="form-group">
           <label className="form-label" htmlFor={`${idPrefix}-confirm-pass`}>
-            Confirm Password
+            Confirm Password <span className="required-star">*</span>
           </label>
           <input
             id={`${idPrefix}-confirm-pass`}
@@ -68,10 +72,13 @@ export function ChangePasswordCard({
             className="form-control"
             value={confirmPass}
             onChange={(e) => setConfirmPass(e.target.value)}
-            minLength={6}
+            minLength={8}
             required
           />
         </div>
+      </div>
+      <div style={{ marginBottom: "16px" }}>
+        <PasswordRequirements password={newPass} />
       </div>
       <button
         type="submit"
